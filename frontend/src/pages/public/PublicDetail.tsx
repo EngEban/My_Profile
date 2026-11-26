@@ -1,0 +1,80 @@
+import { useCallback, useEffect, useState } from 'react'
+import { ArrowLeft, ArrowUpRight, CalendarDays, Clock3, Download, ExternalLink, Layers3 } from 'lucide-react'
+import { Link, useParams } from 'react-router-dom'
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
+import rehypeHighlight from 'rehype-highlight'
+import { api, ApiError, mediaUrl, type PublicItem } from '../../api/client'
+import { localized, useSite } from '../../site/SiteContext'
+import { useSeo } from '../../hooks/useSeo'
+
+type Kind = 'projects' | 'research' | 'articles'
+type DetailItem = PublicItem & {
+  problem?: string; problem_ar?: string; solution?: string; solution_ar?: string
+  contribution?: string; contribution_ar?: string; architecture?: string; architecture_ar?: string
+  engineering_decisions?: string; engineering_decisions_ar?: string; challenges?: string; challenges_ar?: string
+  results?: string; results_ar?: string; features?: string[]; gallery_media?: Array<{ id: number; url: string; filename: string; alt_text?: string }>
+  is_featured?: boolean; technologies?: string[]; tags?: string[]; references?: Array<{ label?: string; url?: string }>
+  publication_date?: string; published_at?: string; completion_date?: string; reading_time?: number; author?: string
+  methodology?: string; methodology_ar?: string; findings?: string; findings_ar?: string; pdf_media?: string; paper_url?: string; doi?: string
+  github_url?: string; live_url?: string; documentation_url?: string; social_image?: string; cover_media_alt?: string; seo_title?: string; seo_description?: string
+}
+
+function ContentSection({ title, content }: { title: string; content: string }) {
+  if (!content?.trim()) return null
+  return <section className="case-study-section"><h2>{title}</h2><div className="case-study-copy"><ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]}>{content}</ReactMarkdown></div></section>
+}
+
+export default function PublicDetail({ kind }: { kind: Kind }) {
+  const { slug = '' } = useParams()
+  const { language, pathFor } = useSite()
+  const ar = language === 'ar'
+  const [item, setItem] = useState<DetailItem | null>(null)
+  const [error, setError] = useState<ApiError | null>(null)
+  const load = useCallback(async () => {
+    setItem(null); setError(null)
+    try { const { data } = await api.get<DetailItem>(`/public/${kind}/${slug}`); setItem(data) }
+    catch (err) { setError(err instanceof ApiError ? err : new ApiError(err instanceof Error ? err.message : 'Request failed')) }
+  }, [kind, slug])
+  useEffect(() => { void load() }, [load])
+  useSeo({ title: item ? (item.seo_title || localized(item, 'title', language)) : '', description: item ? (item.seo_description || localized(item, kind === 'research' ? 'abstract' : 'excerpt', language)) : '', image: item?.social_image || item?.cover_media || '', type: kind === 'articles' ? 'article' : 'website', structuredData: item ? { '@context': 'https://schema.org', '@type': kind === 'articles' ? 'Article' : kind === 'research' ? 'ScholarlyArticle' : 'CreativeWork', headline: localized(item as Record<string, unknown>, 'title', language), description: localized(item as Record<string, unknown>, kind === 'research' ? 'abstract' : 'excerpt', language), image: item.cover_media || undefined, datePublished: item.published_at || item.publication_date || undefined, author: item.author ? { '@type': 'Person', name: item.author } : undefined } : null })
+
+  if (error) {
+    const notFound = error.status === 404
+    const backPath = kind === 'articles' ? '/blog' : `/${kind}`
+    return <div className="public-container public-error" role="alert"><span className="eyebrow">{notFound ? '404 / NOT FOUND' : 'CONNECTION ERROR'}</span><h1>{notFound ? (ar ? 'المحتوى غير موجود.' : 'This page is unavailable.') : (ar ? 'تعذر تحميل الصفحة.' : 'This page could not be loaded.')}</h1><p>{notFound ? (ar ? 'قد يكون المحتوى قد نُقل أو لم يعد منشورًا.' : 'This content may have been moved or is no longer published.') : (ar ? 'تحقق من الاتصال ثم حاول مرة أخرى.' : 'Check your connection and try again.')}</p>{!notFound && <button type="button" className="button button-outline" onClick={() => void load()}>{ar ? 'إعادة المحاولة' : 'Retry'}</button>}<Link to={pathFor(backPath)} className="button button-dark"><ArrowLeft size={16} /> {ar ? 'العودة للقائمة' : 'Back to collection'}</Link></div>
+  }
+  if (!item) return <div className="public-loading" role="status"><span className="spinner" /> {ar ? 'جارٍ تحميل المحتوى...' : 'Loading content…'}</div>
+
+  const title = localized(item, 'title', language)
+  const description = localized(item, kind === 'articles' ? 'content' : 'description', language)
+  const gallery = item.gallery_media || []
+  const collectionPath = kind === 'articles' ? '/blog' : `/${kind}`
+  const projectSections = [
+    [ar ? 'المشكلة' : 'The problem', localized(item, 'problem', language)],
+    [ar ? 'الحل' : 'The solution', localized(item, 'solution', language)],
+    [ar ? 'مساهمتي الفعلية' : 'My contribution', localized(item, 'contribution', language)],
+    [ar ? 'المعمارية' : 'Architecture', localized(item, 'architecture', language)],
+    [ar ? 'القرارات الهندسية' : 'Engineering decisions', localized(item, 'engineering_decisions', language)],
+    [ar ? 'التحديات وكيف تعاملت معها' : 'Challenges & decisions', localized(item, 'challenges', language)],
+    [ar ? 'النتائج' : 'Results', localized(item, 'results', language)],
+  ] as Array<[string, string]>
+
+  return <article className={`public-page detail-page ${kind === 'articles' ? 'article-detail-page' : ''}`}>
+    <div className="public-container detail-container"><Link to={pathFor(collectionPath)} className="back-link"><ArrowLeft size={15} /> {ar ? 'العودة إلى القائمة' : `Back to ${kind === 'articles' ? 'writing' : kind}`}</Link>
+      <header className="detail-header"><div className="detail-eyebrow"><span>{item.category || kind}</span>{item.is_featured && <span>{ar ? 'مميز' : 'FEATURED'}</span>}</div><h1>{title}</h1><p>{localized(item, kind === 'research' ? 'abstract' : 'excerpt', language) || localized(item, 'abstract', language) || ''}</p><div className="detail-meta">{kind === 'articles' && <span><Clock3 size={14} /> {item.reading_time || 1} {ar ? 'دقيقة قراءة' : 'min read'}</span>}{(item.publication_date || item.published_at || item.completion_date) && <span><CalendarDays size={14} /> {item.publication_date || item.published_at || item.completion_date}</span>}{item.author && <span>{ar ? 'بقلم' : 'By'} {item.author}</span>}</div></header>
+      {item.cover_media && <div className="detail-cover"><img src={mediaUrl(item.cover_media)} alt={String(item.cover_media_alt || title)} /></div>}
+      <div className="detail-content-layout"><div className="detail-content markdown-body">
+        {kind === 'projects' && <><ContentSection title={ar ? 'نظرة عامة' : 'Overview'} content={description || ''} />{projectSections.map(([sectionTitle, content]) => <ContentSection key={sectionTitle} title={sectionTitle} content={content} />)}{item.features?.length ? <section className="case-study-section"><h2>{ar ? 'الميزات الرئيسية' : 'Key features'}</h2><ul>{item.features.map(feature => <li key={feature}>{feature}</li>)}</ul></section> : null}</>}
+        {kind === 'articles' && <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]}>{description || ''}</ReactMarkdown>}
+        {kind === 'research' && <><ContentSection title={ar ? 'الملخص' : 'Abstract'} content={localized(item, 'abstract', language)} /><ContentSection title={ar ? 'الوصف الكامل' : 'Research overview'} content={description || ''} /><ContentSection title={ar ? 'المنهجية' : 'Methodology'} content={localized(item, 'methodology', language)} /><ContentSection title={ar ? 'النتائج الرئيسية' : 'Key findings'} content={localized(item, 'findings', language)} /></>}
+      </div><aside className="detail-sidebar">{item.technologies?.length ? <div className="detail-side-block"><span className="eyebrow">{ar ? 'التقنيات' : 'TECHNOLOGIES'}</span><div className="detail-tags">{item.technologies.map(tech => <span key={tech}>{tech}</span>)}</div></div> : null}{item.tags?.length ? <div className="detail-side-block"><span className="eyebrow">TAGS</span><div className="detail-tags">{item.tags.map(tag => <span key={tag}>{tag}</span>)}</div></div> : null}
+        {kind === 'projects' && <div className="detail-side-block detail-links">{item.github_url && <a href={item.github_url} target="_blank" rel="noreferrer">GitHub repository <ExternalLink size={14} /></a>}{item.live_url && <a href={item.live_url} target="_blank" rel="noreferrer">Live demo <ExternalLink size={14} /></a>}{item.documentation_url && <a href={item.documentation_url} target="_blank" rel="noreferrer">Documentation <ExternalLink size={14} /></a>}</div>}
+        {kind === 'research' && <div className="detail-side-block detail-links">{item.pdf_media && <a href={mediaUrl(item.pdf_media)} target="_blank" rel="noreferrer"><Download size={14} /> {ar ? 'تحميل البحث' : 'Download paper'}</a>}{item.paper_url && <a href={item.paper_url} target="_blank" rel="noreferrer">External paper <ExternalLink size={14} /></a>}{item.doi && <span>DOI: {item.doi}</span>}{Array.isArray(item.references) && item.references.length > 0 && <div className="reference-list"><strong>{ar ? 'المراجع' : 'References'}</strong>{(item.references as Array<{ label?: string; url?: string }>).map((ref, index) => <a key={`${ref.url}-${index}`} href={ref.url} target="_blank" rel="noreferrer">{ref.label || ref.url} <ArrowUpRight size={12} /></a>)}</div>}</div>}
+        {kind === 'articles' && item.seo_description && <div className="detail-side-block"><span className="eyebrow">ABOUT THIS ARTICLE</span><p>{item.seo_description}</p></div>}
+      </aside></div>
+      {gallery.length > 0 && <div className="detail-gallery"><span className="eyebrow">{ar ? 'معرض الصور' : 'PROJECT GALLERY'}</span><div>{gallery.map(asset => <a key={asset.id} href={mediaUrl(asset.url)} target="_blank" rel="noreferrer"><img src={mediaUrl(asset.url)} alt={asset.alt_text || asset.filename || title} loading="lazy" /></a>)}</div></div>}
+      {kind === 'projects' && <div className="case-study-footer"><Layers3 size={18} /><span>{ar ? 'تفاصيل المشروع مبنية على المعلومات التي أضافها صاحب الموقع.' : 'This case study reflects the project details provided by the portfolio owner.'}</span></div>}
+    </div>
+  </article>
+}

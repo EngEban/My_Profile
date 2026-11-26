@@ -1,0 +1,153 @@
+from fastapi import APIRouter, Depends, HTTPException, Request, Query
+from sqlalchemy.orm import Session
+from sqlalchemy import desc, or_
+from app.db.session import get_db
+from app.models import Profile, Project, ResearchItem, Article, Skill, Experience, Education, Certification, WebsiteSetting, ContactMessage, CustomPage
+from app.schemas.content import ContactInput
+from app.core.config import settings as app_settings
+from app.services.content import serialize, serialize_many, rate_limit_exceeded, record_rate_limit_hit
+import hmac
+import hashlib
+
+router = APIRouter(prefix="/public", tags=["Public Website"])
+
+
+def published_list(
+    db: Session,
+    model,
+    search: str | None = None,
+    category: str | None = None,
+    featured: bool | None = None,
+    page: int = 1,
+    page_size: int = 12,
+):
+    query = db.query(model)
+    if hasattr(model, "status"):
+        query = query.filter(model.status == "published")
+    if hasattr(model, "is_visible"):
+        query = query.filter(model.is_visible.is_(True))
+    if featured is not None and hasattr(model, "is_featured"):
+        query = query.filter(model.is_featured.is_(featured))
+    categories = []
+    if hasattr(model, "category"):
+        categories = [row[0] for row in query.with_entities(model.category).filter(model.category.is_not(None), model.category != "").distinct().order_by(model.category.asc()).all()]
+    if category and hasattr(model, "category"):
+        query = query.filter(model.category == category)
+    if search:
+        searchable_fields = (
+            "title", "title_ar", "excerpt", "excerpt_ar", "abstract", "abstract_ar",
+            "name", "name_ar", "category", "description", "description_ar",
+            "content", "content_ar", "methodology", "methodology_ar", "findings", "findings_ar",
+            "organization", "organization_ar", "institution", "institution_ar",
+            "degree", "degree_ar", "field_of_study", "field_of_study_ar",
+        )
+        columns = [getattr(model, field) for field in searchable_fields if hasattr(model, field)]
+        if columns:
+            query = query.filter(or_(*[column.ilike(f"%{search.strip()}%") for column in columns]))
+    if hasattr(model, "sort_order"):
+        query = query.order_by(model.sort_order.asc(), desc(model.created_at))
+    elif hasattr(model, "published_at"):
+        query = query.order_by(desc(model.published_at), desc(model.created_at))
+    else:
+        query = query.order_by(desc(model.created_at))
+    total = query.count()
+    rows = query.offset((page - 1) * page_size).limit(page_size).all()
+    return {
+        "items": serialize_many(rows, db),
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "categories": categories,
+    }
+
+
+def published_detail(db: Session, model, slug: str):
+    query = db.query(model).filter(model.slug == slug)
+    if hasattr(model, "status"):
+        query = query.filter(model.status == "published")
+    row = query.first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Content not found")
+    return serialize(row, db)
+
+
+@router.get("/profile")
+def profile(db: Session = Depends(get_db)):
+    row = db.query(Profile).first()
+    return serialize(row, db) if row else {}
+
+@router.get("/projects")
+def projects(search: str | None = Query(default=None, max_length=120), category: str | None = Query(default=None, max_length=120), featured: bool | None = None,
+            page: int = Query(1, ge=1), page_size: int = Query(12, ge=1, le=50), db: Session = Depends(get_db)):
+    return published_list(db, Project, search, category, featured, page, page_size)
+
+@router.get("/projects/{slug}")
+def project(slug: str, db: Session = Depends(get_db)):
+    return published_detail(db, Project, slug)
+
+@router.get("/research")
+def research(search: str | None = Query(default=None, max_length=120), category: str | None = Query(default=None, max_length=120), featured: bool | None = None,
+            page: int = Query(1, ge=1), page_size: int = Query(12, ge=1, le=50), db: Session = Depends(get_db)):
+    return published_list(db, ResearchItem, search, category, featured, page, page_size)
+
+@router.get("/research/{slug}")
+def research_detail(slug: str, db: Session = Depends(get_db)):
+    return published_detail(db, ResearchItem, slug)
+
+@router.get("/articles")
+def articles(search: str | None = Query(default=None, max_length=120), category: str | None = Query(default=None, max_length=120), featured: bool | None = None,
+            page: int = Query(1, ge=1), page_size: int = Query(12, ge=1, le=50), db: Session = Depends(get_db)):
+    return published_list(db, Article, search, category, featured, page, page_size)
+
+@router.get("/articles/{slug}")
+def article(slug: str, db: Session = Depends(get_db)):
+    return published_detail(db, Article, slug)
+
+@router.get("/skills")
+def skills(page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=100), db: Session = Depends(get_db)):
+    return published_list(db, Skill, page=page, page_size=page_size)
+
+@router.get("/experiences")
+def experiences(page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=100), db: Session = Depends(get_db)):
+    return published_list(db, Experience, page=page, page_size=page_size)
+
+@router.get("/education")
+def education(page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=100), db: Session = Depends(get_db)):
+    return published_list(db, Education, page=page, page_size=page_size)
+
+@router.get("/certifications")
+def certifications(page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=100), db: Session = Depends(get_db)):
+    return published_list(db, Certification, page=page, page_size=page_size)
+
+@router.get("/pages/navigation")
+def page_navigation(db: Session = Depends(get_db)):
+    rows = db.query(CustomPage).filter(
+        CustomPage.status == "published", CustomPage.show_in_navigation.is_(True)
+    ).order_by(CustomPage.navigation_order.asc(), CustomPage.title.asc()).all()
+    return {"items": serialize_many(rows, db, include_media=False), "total": len(rows)}
+
+@router.get("/pages/{slug}")
+def custom_page(slug: str, db: Session = Depends(get_db)):
+    return published_detail(db, CustomPage, slug)
+
+@router.get("/settings")
+def settings(db: Session = Depends(get_db)):
+    return {item.key: item.value for item in db.query(WebsiteSetting).all()}
+
+@router.post("/contact")
+def contact(payload: ContactInput, request: Request, db: Session = Depends(get_db)):
+    # Honeypot fields are invisible to ordinary visitors. Silently accept bot submissions.
+    if payload.website.strip():
+        return {"message": "Your message has been received"}
+    ip = request.client.host if request.client else "unknown"
+    ip_hash = hmac.new(app_settings.secret_key.encode("utf-8"), ip.encode("utf-8"), hashlib.sha256).hexdigest()
+    if rate_limit_exceeded(db, "public_contact", ip_hash, limit=5, window_seconds=600):
+        raise HTTPException(status_code=429, detail="Too many messages. Please try again later.")
+    record_rate_limit_hit(db, "public_contact", ip_hash, window_seconds=600)
+    message = ContactMessage(
+        name=payload.name.strip(), email=str(payload.email).lower(), subject=payload.subject.strip(),
+        message=payload.message.strip(), ip_hash=ip_hash, status="unread",
+    )
+    db.add(message)
+    db.commit()
+    return {"message": "Your message has been received"}

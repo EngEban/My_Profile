@@ -1,0 +1,189 @@
+import re
+import unicodedata
+from sqlalchemy import or_
+from sqlalchemy.orm import Session
+from fastapi import HTTPException
+from app.models import ActivityLog, MediaAsset, RateLimitHit
+
+
+def slugify(value: str) -> str:
+    # Preserve Unicode letters (including Arabic) so non-Latin titles still get
+    # meaningful, shareable slugs instead of every title becoming "content".
+    value = unicodedata.normalize("NFKC", value).casefold().strip()
+    value = re.sub(r"[^\w]+", "-", value, flags=re.UNICODE)
+    value = re.sub(r"[-_]+", "-", value).strip("-")
+    return value or "content"
+
+
+def unique_slug(db: Session, model, desired: str | None, title: str, current_id: int | None = None) -> str:
+    base = slugify(desired or title)
+    candidate = base
+    n = 2
+    while True:
+        query = db.query(model).filter(model.slug == candidate)
+        if current_id is not None:
+            query = query.filter(model.id != current_id)
+        if not query.first():
+            return candidate
+        candidate = f"{base}-{n}"
+        n += 1
+
+
+def log_activity(db: Session, action: str, entity_type: str, entity_id: int | None, description: str):
+    db.add(ActivityLog(action=action, entity_type=entity_type, entity_id=entity_id, description=description))
+
+
+def serialize(row, db: Session, include_media: bool = True, media_map: dict[int, MediaAsset] | None = None) -> dict:
+    data = {column.name: getattr(row, column.name) for column in row.__table__.columns}
+    for key, value in list(data.items()):
+        if hasattr(value, "isoformat"):
+            data[key] = value.isoformat()
+    if include_media:
+        for key in ("cover_media_id", "avatar_media_id", "cv_media_id", "pdf_media_id", "social_image_media_id"):
+            media_id = data.get(key)
+            if media_id:
+                media = media_map.get(media_id) if media_map is not None else db.get(MediaAsset, media_id)
+                data[key.replace("_id", "")] = media.url if media else None
+                if key == "cover_media_id":
+                    data["cover_media_alt"] = (media.alt_text or media.filename) if media else ""
+        media_ids = data.get("media_ids")
+        if isinstance(media_ids, list) and media_ids:
+            if media_map is not None:
+                by_id = media_map
+            else:
+                assets = db.query(MediaAsset).filter(MediaAsset.id.in_(media_ids)).all()
+                by_id = {asset.id: asset for asset in assets}
+            data["gallery_media"] = [
+                {"id": media_id, "url": by_id[media_id].url, "filename": by_id[media_id].filename,
+                 "alt_text": by_id[media_id].alt_text or by_id[media_id].filename}
+                for media_id in media_ids if media_id in by_id
+            ]
+        else:
+            data["gallery_media"] = []
+        if row.__tablename__ == "custom_pages":
+            blocks = data.get("blocks") or []
+            block_media_ids = {int(block.get("media_id")) for block in blocks if isinstance(block, dict) and str(block.get("media_id", "")).isdigit()}
+            block_media_map = media_map or {}
+            missing_ids = block_media_ids - set(block_media_map)
+            if missing_ids:
+                block_media = db.query(MediaAsset).filter(MediaAsset.id.in_(missing_ids)).all()
+                block_media_map = {**block_media_map, **{asset.id: asset for asset in block_media}}
+            enriched_blocks = []
+            for block in blocks:
+                if not isinstance(block, dict):
+                    continue
+                item = dict(block)
+                media = block_media_map.get(int(item["media_id"])) if str(item.get("media_id", "")).isdigit() else None
+                if media:
+                    item["media_url"] = media.url
+                    item["media_alt"] = media.alt_text or media.filename
+                enriched_blocks.append(item)
+            data["blocks"] = enriched_blocks
+    return data
+
+
+def serialize_many(rows, db: Session, include_media: bool = True) -> list[dict]:
+    rows = list(rows)
+    if not include_media or not rows:
+        return [serialize(row, db, include_media) for row in rows]
+    media_ids: set[int] = set()
+    for row in rows:
+        for key in ("cover_media_id", "avatar_media_id", "cv_media_id", "pdf_media_id", "social_image_media_id"):
+            media_id = getattr(row, key, None)
+            if media_id:
+                media_ids.add(int(media_id))
+        values = getattr(row, "media_ids", None)
+        if isinstance(values, list):
+            media_ids.update(int(value) for value in values if str(value).isdigit())
+        if getattr(row, "__tablename__", "") == "custom_pages":
+            blocks = getattr(row, "blocks", None) or []
+            media_ids.update(
+                int(block["media_id"])
+                for block in blocks
+                if isinstance(block, dict) and str(block.get("media_id", "")).isdigit()
+            )
+    assets = db.query(MediaAsset).filter(MediaAsset.id.in_(media_ids)).all() if media_ids else []
+    media_map = {asset.id: asset for asset in assets}
+    return [serialize(row, db, True, media_map) for row in rows]
+
+
+def list_query(db: Session, model, search: str | None = None, status: str | None = None, category: str | None = None):
+    query = db.query(model)
+    if status and hasattr(model, "status"):
+        query = query.filter(model.status == status)
+    if category and hasattr(model, "category"):
+        query = query.filter(model.category == category)
+    if search:
+        columns = [getattr(model, field) for field in (
+            "title", "title_ar", "excerpt", "excerpt_ar", "abstract", "abstract_ar",
+            "content", "content_ar", "description", "description_ar", "methodology", "methodology_ar",
+            "findings", "findings_ar", "name", "name_ar", "role", "role_ar",
+            "organization", "organization_ar", "institution", "institution_ar", "degree", "degree_ar",
+            "field_of_study", "field_of_study_ar", "category", "email", "subject"
+        ) if hasattr(model, field)]
+        if columns:
+            query = query.filter(or_(*[column.ilike(f"%{search}%") for column in columns]))
+    return query
+
+
+def create_record(db: Session, model, payload: dict, entity_name: str):
+    if hasattr(model, "status") and payload.get("status") not in (None, "draft", "published", "archived"):
+        raise HTTPException(status_code=422, detail="Status must be draft, published, or archived")
+    if hasattr(model, "slug"):
+        payload["slug"] = unique_slug(db, model, payload.get("slug"), payload.get("title", entity_name))
+    row = model(**payload)
+    db.add(row)
+    db.flush()
+    log_activity(db, "created", entity_name, row.id, f"Created {entity_name}: {getattr(row, 'title', getattr(row, 'name', row.id))}")
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def update_record(db: Session, model, record_id: int, payload: dict, entity_name: str):
+    row = db.get(model, record_id)
+    if not row:
+        raise HTTPException(status_code=404, detail=f"{entity_name} not found")
+    if hasattr(model, "status") and payload.get("status") not in (None, "draft", "published", "archived"):
+        raise HTTPException(status_code=422, detail="Status must be draft, published, or archived")
+    if hasattr(model, "slug") and ("slug" in payload or "title" in payload):
+        payload["slug"] = unique_slug(db, model, payload.get("slug", row.slug), payload.get("title", row.title), row.id)
+    allowed = {column.name for column in model.__table__.columns} - {"id", "created_at", "updated_at"}
+    for key, value in payload.items():
+        if key in allowed:
+            setattr(row, key, value)
+    log_activity(db, "updated", entity_name, row.id, f"Updated {entity_name} #{row.id}")
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def delete_record(db: Session, model, record_id: int, entity_name: str):
+    row = db.get(model, record_id)
+    if not row:
+        raise HTTPException(status_code=404, detail=f"{entity_name} not found")
+    db.delete(row)
+    log_activity(db, "deleted", entity_name, record_id, f"Deleted {entity_name} #{record_id}")
+    db.commit()
+
+
+def rate_limit_exceeded(db: Session, scope: str, key_hash: str, limit: int, window_seconds: int) -> bool:
+    from datetime import datetime, timedelta, timezone
+    cutoff = datetime.now(timezone.utc) - timedelta(seconds=window_seconds)
+    count = db.query(RateLimitHit.id).filter(
+        RateLimitHit.scope == scope, RateLimitHit.key_hash == key_hash, RateLimitHit.created_at >= cutoff
+    ).count()
+    return count >= limit
+
+
+def record_rate_limit_hit(db: Session, scope: str, key_hash: str, window_seconds: int) -> None:
+    from datetime import datetime, timedelta, timezone
+    cutoff = datetime.now(timezone.utc) - timedelta(seconds=max(window_seconds * 2, 3600))
+    db.query(RateLimitHit).filter(RateLimitHit.created_at < cutoff).delete(synchronize_session=False)
+    db.add(RateLimitHit(scope=scope, key_hash=key_hash))
+    db.commit()
+
+
+def reset_rate_limit(db: Session, scope: str, key_hash: str) -> None:
+    db.query(RateLimitHit).filter(RateLimitHit.scope == scope, RateLimitHit.key_hash == key_hash).delete(synchronize_session=False)
+    db.commit()

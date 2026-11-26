@@ -1,0 +1,281 @@
+from datetime import datetime, timezone
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, JSON, Index
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+from app.db.base import Base
+
+
+def utcnow():
+    return datetime.now(timezone.utc)
+
+
+class TimestampMixin:
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+
+class AdminUser(TimestampMixin, Base):
+    __tablename__ = "admin_users"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    email: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    token_version: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class MediaAsset(TimestampMixin, Base):
+    __tablename__ = "media_assets"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    stored_name: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
+    url: Mapped[str] = mapped_column(String(600), nullable=False)
+    mime_type: Mapped[str] = mapped_column(String(120), nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    alt_text: Mapped[str | None] = mapped_column(String(255))
+
+
+class Profile(TimestampMixin, Base):
+    __tablename__ = "profiles"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    display_name: Mapped[str] = mapped_column(String(160), default="", nullable=False)
+    display_name_ar: Mapped[str] = mapped_column(String(160), default="", nullable=False)
+    professional_title: Mapped[str] = mapped_column(String(220), default="", nullable=False)
+    professional_title_ar: Mapped[str] = mapped_column(String(220), default="", nullable=False)
+    headline: Mapped[str] = mapped_column(String(300), default="", nullable=False)
+    headline_ar: Mapped[str] = mapped_column(String(300), default="", nullable=False)
+    bio: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    bio_ar: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    about: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    about_ar: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    professional_summary: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    professional_summary_ar: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    location: Mapped[str] = mapped_column(String(180), default="", nullable=False)
+    location_ar: Mapped[str] = mapped_column(String(180), default="", nullable=False)
+    email: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    phone: Mapped[str] = mapped_column(String(60), default="", nullable=False)
+    avatar_media_id: Mapped[int | None] = mapped_column(ForeignKey("media_assets.id", ondelete="SET NULL"))
+    cv_media_id: Mapped[int | None] = mapped_column(ForeignKey("media_assets.id", ondelete="SET NULL"))
+    interests: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    interests_ar: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    career_goals: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    career_goals_ar: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    social_links: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    homepage_sections: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+
+
+class Project(TimestampMixin, Base):
+    __tablename__ = "projects"
+    __table_args__ = (Index("ix_projects_status_featured", "status", "is_featured"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    slug: Mapped[str] = mapped_column(String(220), unique=True, index=True, nullable=False)
+    title: Mapped[str] = mapped_column(String(220), nullable=False)
+    title_ar: Mapped[str] = mapped_column(String(220), default="", nullable=False)
+    excerpt: Mapped[str] = mapped_column(String(500), default="", nullable=False)
+    excerpt_ar: Mapped[str] = mapped_column(String(500), default="", nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    description_ar: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    problem: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    problem_ar: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    solution: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    solution_ar: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    contribution: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    contribution_ar: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    architecture: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    architecture_ar: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    engineering_decisions: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    engineering_decisions_ar: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    challenges: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    challenges_ar: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    results: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    results_ar: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    documentation_url: Mapped[str] = mapped_column(String(600), default="", nullable=False)
+    features: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    technologies: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    tags: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    category: Mapped[str] = mapped_column(String(120), default="Other", nullable=False)
+    github_url: Mapped[str] = mapped_column(String(600), default="", nullable=False)
+    live_url: Mapped[str] = mapped_column(String(600), default="", nullable=False)
+    project_status: Mapped[str] = mapped_column(String(80), default="Completed", nullable=False)
+    start_date: Mapped[str] = mapped_column(String(30), default="", nullable=False)
+    completion_date: Mapped[str] = mapped_column(String(30), default="", nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="draft", index=True, nullable=False)
+    is_featured: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    cover_media_id: Mapped[int | None] = mapped_column(ForeignKey("media_assets.id", ondelete="SET NULL"))
+    media_ids: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    seo_title: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    seo_description: Mapped[str] = mapped_column(String(500), default="", nullable=False)
+
+
+class ResearchItem(TimestampMixin, Base):
+    __tablename__ = "research_items"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    slug: Mapped[str] = mapped_column(String(220), unique=True, index=True, nullable=False)
+    title: Mapped[str] = mapped_column(String(220), nullable=False)
+    title_ar: Mapped[str] = mapped_column(String(220), default="", nullable=False)
+    abstract: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    abstract_ar: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    description_ar: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    methodology: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    methodology_ar: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    findings: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    findings_ar: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    category: Mapped[str] = mapped_column(String(120), default="AI Research", nullable=False)
+    technologies: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    references: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    related_project_ids: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    paper_url: Mapped[str] = mapped_column(String(600), default="", nullable=False)
+    doi: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    publication_date: Mapped[str] = mapped_column(String(30), default="", nullable=False)
+    pdf_media_id: Mapped[int | None] = mapped_column(ForeignKey("media_assets.id", ondelete="SET NULL"))
+    cover_media_id: Mapped[int | None] = mapped_column(ForeignKey("media_assets.id", ondelete="SET NULL"))
+    status: Mapped[str] = mapped_column(String(20), default="draft", index=True, nullable=False)
+    is_featured: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    seo_title: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    seo_description: Mapped[str] = mapped_column(String(500), default="", nullable=False)
+
+
+class Article(TimestampMixin, Base):
+    __tablename__ = "articles"
+    __table_args__ = (Index("ix_articles_status_published", "status", "published_at"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    slug: Mapped[str] = mapped_column(String(220), unique=True, index=True, nullable=False)
+    title: Mapped[str] = mapped_column(String(220), nullable=False)
+    title_ar: Mapped[str] = mapped_column(String(220), default="", nullable=False)
+    excerpt: Mapped[str] = mapped_column(String(600), default="", nullable=False)
+    excerpt_ar: Mapped[str] = mapped_column(String(600), default="", nullable=False)
+    content: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    content_ar: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    author: Mapped[str] = mapped_column(String(160), default="", nullable=False)
+    category: Mapped[str] = mapped_column(String(120), default="General", nullable=False)
+    tags: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    reading_time: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="draft", index=True, nullable=False)
+    is_featured: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    published_at: Mapped[str] = mapped_column(String(40), default="", nullable=False)
+    cover_media_id: Mapped[int | None] = mapped_column(ForeignKey("media_assets.id", ondelete="SET NULL"))
+    seo_title: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    seo_description: Mapped[str] = mapped_column(String(500), default="", nullable=False)
+    social_image_media_id: Mapped[int | None] = mapped_column(ForeignKey("media_assets.id", ondelete="SET NULL"))
+
+
+class Skill(TimestampMixin, Base):
+    __tablename__ = "skills"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    name_ar: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    category: Mapped[str] = mapped_column(String(120), default="Other", nullable=False)
+    icon: Mapped[str] = mapped_column(String(100), default="", nullable=False)
+    description: Mapped[str] = mapped_column(String(500), default="", nullable=False)
+    description_ar: Mapped[str] = mapped_column(String(500), default="", nullable=False)
+    proficiency: Mapped[int | None] = mapped_column(Integer)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    is_visible: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+
+class Experience(TimestampMixin, Base):
+    __tablename__ = "experiences"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    role: Mapped[str] = mapped_column(String(180), nullable=False)
+    role_ar: Mapped[str] = mapped_column(String(180), default="", nullable=False)
+    organization: Mapped[str] = mapped_column(String(180), default="", nullable=False)
+    organization_ar: Mapped[str] = mapped_column(String(180), default="", nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    description_ar: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    start_date: Mapped[str] = mapped_column(String(30), default="", nullable=False)
+    end_date: Mapped[str] = mapped_column(String(30), default="", nullable=False)
+    location: Mapped[str] = mapped_column(String(180), default="", nullable=False)
+    location_ar: Mapped[str] = mapped_column(String(180), default="", nullable=False)
+    is_current: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    is_visible: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+
+class Education(TimestampMixin, Base):
+    __tablename__ = "education"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    institution: Mapped[str] = mapped_column(String(180), nullable=False)
+    institution_ar: Mapped[str] = mapped_column(String(180), default="", nullable=False)
+    degree: Mapped[str] = mapped_column(String(180), default="", nullable=False)
+    degree_ar: Mapped[str] = mapped_column(String(180), default="", nullable=False)
+    field_of_study: Mapped[str] = mapped_column(String(180), default="", nullable=False)
+    field_of_study_ar: Mapped[str] = mapped_column(String(180), default="", nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    description_ar: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    start_date: Mapped[str] = mapped_column(String(30), default="", nullable=False)
+    end_date: Mapped[str] = mapped_column(String(30), default="", nullable=False)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    is_visible: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+
+class Certification(TimestampMixin, Base):
+    __tablename__ = "certifications"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    name_ar: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    issuer: Mapped[str] = mapped_column(String(180), default="", nullable=False)
+    issuer_ar: Mapped[str] = mapped_column(String(180), default="", nullable=False)
+    issue_date: Mapped[str] = mapped_column(String(30), default="", nullable=False)
+    credential_url: Mapped[str] = mapped_column(String(600), default="", nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    description_ar: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    is_visible: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+
+class ContactMessage(TimestampMixin, Base):
+    __tablename__ = "contact_messages"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    email: Mapped[str] = mapped_column(String(255), nullable=False)
+    subject: Mapped[str] = mapped_column(String(220), default="", nullable=False)
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="unread", index=True, nullable=False)
+    ip_hash: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+
+
+class WebsiteSetting(TimestampMixin, Base):
+    __tablename__ = "website_settings"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    key: Mapped[str] = mapped_column(String(120), unique=True, index=True, nullable=False)
+    value: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+
+
+class CustomPage(TimestampMixin, Base):
+    __tablename__ = "custom_pages"
+    __table_args__ = (Index("ix_custom_pages_status_navigation", "status", "show_in_navigation", "navigation_order"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    slug: Mapped[str] = mapped_column(String(220), unique=True, index=True, nullable=False)
+    title: Mapped[str] = mapped_column(String(220), nullable=False)
+    title_ar: Mapped[str] = mapped_column(String(220), default="", nullable=False)
+    excerpt: Mapped[str] = mapped_column(String(600), default="", nullable=False)
+    excerpt_ar: Mapped[str] = mapped_column(String(600), default="", nullable=False)
+    blocks: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="draft", index=True, nullable=False)
+    show_in_navigation: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    navigation_label: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    navigation_label_ar: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    navigation_order: Mapped[int] = mapped_column(Integer, default=100, nullable=False)
+    seo_title: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    seo_description: Mapped[str] = mapped_column(String(500), default="", nullable=False)
+    social_image_media_id: Mapped[int | None] = mapped_column(ForeignKey("media_assets.id", ondelete="SET NULL"))
+
+
+class RateLimitHit(Base):
+    __tablename__ = "rate_limit_hits"
+    __table_args__ = (Index("ix_rate_limit_scope_key_created", "scope", "key_hash", "created_at"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    scope: Mapped[str] = mapped_column(String(80), nullable=False)
+    key_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class ActivityLog(Base):
+    __tablename__ = "activity_logs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    action: Mapped[str] = mapped_column(String(120), nullable=False)
+    entity_type: Mapped[str] = mapped_column(String(120), nullable=False)
+    entity_id: Mapped[int | None] = mapped_column(Integer)
+    description: Mapped[str] = mapped_column(String(500), default="", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)

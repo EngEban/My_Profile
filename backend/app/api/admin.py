@@ -1,0 +1,343 @@
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.orm import Session
+from sqlalchemy import func, desc, or_
+from app.db.session import get_db
+from app.api.deps import get_current_admin
+from app.models import (AdminUser, Project, ResearchItem, Article, Skill, Experience, Education,
+                        Certification, ContactMessage, MediaAsset, Profile, WebsiteSetting, ActivityLog, CustomPage)
+from app.schemas.content import (ProjectInput, ResearchInput, ArticleInput, SkillInput, ExperienceInput,
+                                 EducationInput, CertificationInput, ProfileInput, CustomPageInput)
+from app.services.content import serialize, serialize_many, list_query, create_record, update_record, delete_record, log_activity
+
+router = APIRouter(prefix="/admin", tags=["Admin CMS"], dependencies=[Depends(get_current_admin)])
+
+
+def _list(db: Session, model, search, status, category, page, page_size):
+    query = list_query(db, model, search, status, category)
+    total = query.count()
+    if hasattr(model, "sort_order"):
+        query = query.order_by(model.sort_order.asc(), model.id.desc())
+    else:
+        query = query.order_by(model.created_at.desc())
+    rows = query.offset((page - 1) * page_size).limit(page_size).all()
+    return {"items": serialize_many(rows, db), "total": total, "page": page, "page_size": page_size}
+
+
+def _create(db, model, payload, name):
+    row = create_record(db, model, payload.model_dump(exclude_unset=True), name)
+    return serialize(row, db)
+
+
+def _update(db, model, record_id, payload, name):
+    row = update_record(db, model, record_id, payload.model_dump(exclude_unset=True), name)
+    return serialize(row, db)
+
+
+def _delete(db, model, record_id, name):
+    delete_record(db, model, record_id, name)
+    return {"message": f"{name} deleted"}
+
+
+@router.get("/dashboard")
+def dashboard(db: Session = Depends(get_db)):
+    counts = {
+        "projects": db.query(func.count(Project.id)).scalar() or 0,
+        "published_projects": db.query(func.count(Project.id)).filter(Project.status == "published").scalar() or 0,
+        "draft_projects": db.query(func.count(Project.id)).filter(Project.status == "draft").scalar() or 0,
+        "articles": db.query(func.count(Article.id)).scalar() or 0,
+        "published_articles": db.query(func.count(Article.id)).filter(Article.status == "published").scalar() or 0,
+        "research": db.query(func.count(ResearchItem.id)).scalar() or 0,
+        "messages": db.query(func.count(ContactMessage.id)).scalar() or 0,
+        "unread_messages": db.query(func.count(ContactMessage.id)).filter(ContactMessage.status == "unread").scalar() or 0,
+        "media": db.query(func.count(MediaAsset.id)).scalar() or 0,
+        "pages": db.query(func.count(CustomPage.id)).scalar() or 0,
+        "published_pages": db.query(func.count(CustomPage.id)).filter(CustomPage.status == "published").scalar() or 0,
+    }
+    activities = db.query(ActivityLog).order_by(desc(ActivityLog.created_at)).limit(8).all()
+    recent_projects = db.query(Project).order_by(desc(Project.created_at)).limit(5).all()
+    recent_articles = db.query(Article).order_by(desc(Article.created_at)).limit(5).all()
+    profile = db.query(Profile).first()
+    avatar_exists = bool(profile and profile.avatar_media_id and db.get(MediaAsset, profile.avatar_media_id))
+    cv_exists = bool(profile and profile.cv_media_id and db.get(MediaAsset, profile.cv_media_id))
+    published_case_study = db.query(Project).filter(
+        Project.status == "published",
+        Project.cover_media_id.is_not(None),
+        or_(func.trim(Project.contribution) != "", func.trim(Project.contribution_ar) != ""),
+        or_(func.trim(Project.results) != "", func.trim(Project.results_ar) != ""),
+    ).first() is not None
+    has_social_contact = bool(profile and any(
+        isinstance(link, dict) and isinstance(link.get("url"), str) and link["url"].strip()
+        for link in (profile.social_links or [])
+    ))
+    has_contact = bool(profile and (profile.email or profile.phone or has_social_contact))
+    published_for_seo = (
+        db.query(Project).filter(Project.status == "published").all()
+        + db.query(ResearchItem).filter(ResearchItem.status == "published").all()
+        + db.query(Article).filter(Article.status == "published").all()
+        + db.query(CustomPage).filter(CustomPage.status == "published").all()
+    )
+    seo_metadata_complete = bool(published_for_seo) and all(
+        bool((item.seo_title or "").strip() and (item.seo_description or "").strip())
+        for item in published_for_seo
+    )
+    profile_checks = [
+        {"key": "display_name", "label": "Add your name", "complete": bool(profile and (profile.display_name.strip() or profile.display_name_ar.strip()))},
+        {"key": "professional_title", "label": "Add your professional title", "complete": bool(profile and (profile.professional_title.strip() or profile.professional_title_ar.strip()))},
+        {"key": "bio", "label": "Write your professional introduction", "complete": bool(profile and (profile.bio.strip() or profile.bio_ar.strip() or profile.about.strip() or profile.about_ar.strip()))},
+        {"key": "avatar", "label": "Upload a profile photo", "complete": avatar_exists},
+        {"key": "cv", "label": "Upload your CV", "complete": cv_exists},
+        {"key": "contact", "label": "Add a contact method", "complete": has_contact},
+        {"key": "case_study", "label": "Publish a project case study with cover, contribution and results", "complete": published_case_study},
+        {"key": "seo_metadata", "label": "Complete SEO title and description for all published content", "complete": seo_metadata_complete},
+    ]
+    completed_checks = sum(1 for item in profile_checks if item["complete"])
+    profile_completion = {
+        "completed": completed_checks,
+        "total": len(profile_checks),
+        "percentage": round((completed_checks / len(profile_checks)) * 100),
+        "checks": profile_checks,
+    }
+    return {
+        "counts": counts,
+        "profile_completion": profile_completion,
+        "recent_activities": [serialize(item, db, False) for item in activities],
+        "recent_projects": serialize_many(recent_projects, db),
+        "recent_articles": serialize_many(recent_articles, db),
+    }
+
+
+@router.get("/profile")
+def get_profile(db: Session = Depends(get_db)):
+    profile = db.query(Profile).first()
+    if not profile:
+        profile = Profile()
+        db.add(profile)
+        db.commit()
+        db.refresh(profile)
+    return serialize(profile, db)
+
+
+@router.put("/profile")
+def update_profile(payload: ProfileInput, db: Session = Depends(get_db), admin: AdminUser = Depends(get_current_admin)):
+    profile = db.query(Profile).first()
+    if not profile:
+        profile = Profile()
+        db.add(profile)
+        db.flush()
+    for key, value in payload.model_dump(exclude_unset=True).items():
+        setattr(profile, key, value)
+    log_activity(db, "updated", "profile", profile.id, f"Profile updated by {admin.email}")
+    db.commit()
+    db.refresh(profile)
+    return serialize(profile, db)
+
+
+@router.get("/projects")
+def projects(search: str | None = Query(default=None, max_length=120), status: str | None = Query(default=None, pattern="^(draft|published|archived)$"), category: str | None = Query(default=None, max_length=120),
+             page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100), db: Session = Depends(get_db)):
+    return _list(db, Project, search, status, category, page, page_size)
+
+@router.post("/projects")
+def create_project(payload: ProjectInput, db: Session = Depends(get_db)):
+    return _create(db, Project, payload, "project")
+
+@router.put("/projects/{record_id}")
+def update_project(record_id: int, payload: ProjectInput, db: Session = Depends(get_db)):
+    return _update(db, Project, record_id, payload, "project")
+
+@router.delete("/projects/{record_id}")
+def remove_project(record_id: int, db: Session = Depends(get_db)):
+    return _delete(db, Project, record_id, "project")
+
+
+@router.get("/research")
+def research(search: str | None = Query(default=None, max_length=120), status: str | None = Query(default=None, pattern="^(draft|published|archived)$"), category: str | None = Query(default=None, max_length=120),
+            page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100), db: Session = Depends(get_db)):
+    return _list(db, ResearchItem, search, status, category, page, page_size)
+
+@router.post("/research")
+def create_research(payload: ResearchInput, db: Session = Depends(get_db)):
+    return _create(db, ResearchItem, payload, "research")
+
+@router.put("/research/{record_id}")
+def update_research(record_id: int, payload: ResearchInput, db: Session = Depends(get_db)):
+    return _update(db, ResearchItem, record_id, payload, "research")
+
+@router.delete("/research/{record_id}")
+def remove_research(record_id: int, db: Session = Depends(get_db)):
+    return _delete(db, ResearchItem, record_id, "research")
+
+
+@router.get("/articles")
+def articles(search: str | None = Query(default=None, max_length=120), status: str | None = Query(default=None, pattern="^(draft|published|archived)$"), category: str | None = Query(default=None, max_length=120),
+            page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100), db: Session = Depends(get_db)):
+    return _list(db, Article, search, status, category, page, page_size)
+
+@router.post("/articles")
+def create_article(payload: ArticleInput, db: Session = Depends(get_db)):
+    return _create(db, Article, payload, "article")
+
+@router.put("/articles/{record_id}")
+def update_article(record_id: int, payload: ArticleInput, db: Session = Depends(get_db)):
+    return _update(db, Article, record_id, payload, "article")
+
+@router.delete("/articles/{record_id}")
+def remove_article(record_id: int, db: Session = Depends(get_db)):
+    return _delete(db, Article, record_id, "article")
+
+
+@router.get("/skills")
+def skills(search: str | None = Query(default=None, max_length=120), category: str | None = Query(default=None, max_length=120), page: int = Query(1, ge=1), page_size: int = Query(100, ge=1, le=200), db: Session = Depends(get_db)):
+    return _list(db, Skill, search, None, category, page, page_size)
+
+@router.post("/skills")
+def create_skill(payload: SkillInput, db: Session = Depends(get_db)):
+    return _create(db, Skill, payload, "skill")
+
+@router.put("/skills/{record_id}")
+def update_skill(record_id: int, payload: SkillInput, db: Session = Depends(get_db)):
+    return _update(db, Skill, record_id, payload, "skill")
+
+@router.delete("/skills/{record_id}")
+def remove_skill(record_id: int, db: Session = Depends(get_db)):
+    return _delete(db, Skill, record_id, "skill")
+
+
+@router.get("/experiences")
+def experiences(search: str | None = Query(default=None, max_length=120), page: int = Query(1, ge=1), page_size: int = Query(100, ge=1, le=200), db: Session = Depends(get_db)):
+    return _list(db, Experience, search, None, None, page, page_size)
+
+@router.post("/experiences")
+def create_experience(payload: ExperienceInput, db: Session = Depends(get_db)):
+    return _create(db, Experience, payload, "experience")
+
+@router.put("/experiences/{record_id}")
+def update_experience(record_id: int, payload: ExperienceInput, db: Session = Depends(get_db)):
+    return _update(db, Experience, record_id, payload, "experience")
+
+@router.delete("/experiences/{record_id}")
+def remove_experience(record_id: int, db: Session = Depends(get_db)):
+    return _delete(db, Experience, record_id, "experience")
+
+
+@router.get("/education")
+def education(search: str | None = Query(default=None, max_length=120), page: int = Query(1, ge=1), page_size: int = Query(100, ge=1, le=200), db: Session = Depends(get_db)):
+    return _list(db, Education, search, None, None, page, page_size)
+
+@router.post("/education")
+def create_education(payload: EducationInput, db: Session = Depends(get_db)):
+    return _create(db, Education, payload, "education")
+
+@router.put("/education/{record_id}")
+def update_education(record_id: int, payload: EducationInput, db: Session = Depends(get_db)):
+    return _update(db, Education, record_id, payload, "education")
+
+@router.delete("/education/{record_id}")
+def remove_education(record_id: int, db: Session = Depends(get_db)):
+    return _delete(db, Education, record_id, "education")
+
+
+@router.get("/certifications")
+def certifications(search: str | None = Query(default=None, max_length=120), page: int = Query(1, ge=1), page_size: int = Query(100, ge=1, le=200), db: Session = Depends(get_db)):
+    return _list(db, Certification, search, None, None, page, page_size)
+
+@router.post("/certifications")
+def create_certification(payload: CertificationInput, db: Session = Depends(get_db)):
+    return _create(db, Certification, payload, "certification")
+
+@router.put("/certifications/{record_id}")
+def update_certification(record_id: int, payload: CertificationInput, db: Session = Depends(get_db)):
+    return _update(db, Certification, record_id, payload, "certification")
+
+@router.delete("/certifications/{record_id}")
+def remove_certification(record_id: int, db: Session = Depends(get_db)):
+    return _delete(db, Certification, record_id, "certification")
+
+
+def _validate_custom_page_media(db: Session, payload: CustomPageInput) -> None:
+    media_ids = set()
+    if payload.social_image_media_id:
+        media_ids.add(payload.social_image_media_id)
+    for block in payload.blocks:
+        media_id = block.get("media_id")
+        if media_id not in (None, ""):
+            media_ids.add(int(media_id))
+    if not media_ids:
+        return
+    assets = db.query(MediaAsset).filter(MediaAsset.id.in_(media_ids)).all()
+    found_ids = {asset.id for asset in assets}
+    if found_ids != media_ids:
+        raise HTTPException(status_code=422, detail="One or more selected media files do not exist")
+    if any(not asset.mime_type.startswith("image/") for asset in assets):
+        raise HTTPException(status_code=422, detail="Custom page image blocks and social images require image files")
+
+
+@router.get("/pages")
+def pages(search: str | None = Query(default=None, max_length=120), status: str | None = None, page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100), db: Session = Depends(get_db)):
+    return _list(db, CustomPage, search, status, None, page, page_size)
+
+@router.post("/pages")
+def create_page(payload: CustomPageInput, db: Session = Depends(get_db)):
+    _validate_custom_page_media(db, payload)
+    return _create(db, CustomPage, payload, "page")
+
+@router.put("/pages/{record_id}")
+def update_page(record_id: int, payload: CustomPageInput, db: Session = Depends(get_db)):
+    _validate_custom_page_media(db, payload)
+    return _update(db, CustomPage, record_id, payload, "page")
+
+@router.delete("/pages/{record_id}")
+def remove_page(record_id: int, db: Session = Depends(get_db)):
+    return _delete(db, CustomPage, record_id, "page")
+
+
+@router.get("/messages")
+def messages(status: str | None = Query(default=None, pattern="^(unread|read|archived)$"), search: str | None = Query(default=None, max_length=120), page: int = Query(1, ge=1), page_size: int = Query(30, ge=1, le=100), db: Session = Depends(get_db)):
+    return _list(db, ContactMessage, search, status, None, page, page_size)
+
+@router.patch("/messages/{record_id}")
+def update_message_status(record_id: int, status: str = Query(..., pattern="^(unread|read|archived)$"), db: Session = Depends(get_db)):
+    message = db.get(ContactMessage, record_id)
+    if not message:
+        raise HTTPException(status_code=404, detail="Message not found")
+    message.status = status
+    log_activity(db, "updated", "message", message.id, f"Message marked {status}")
+    db.commit()
+    db.refresh(message)
+    return serialize(message, db, False)
+
+@router.delete("/messages/{record_id}")
+def remove_message(record_id: int, db: Session = Depends(get_db)):
+    return _delete(db, ContactMessage, record_id, "message")
+
+
+@router.get("/media")
+def media(search: str | None = Query(default=None, max_length=120), page: int = Query(1, ge=1), page_size: int = Query(60, ge=1, le=200), db: Session = Depends(get_db)):
+    return _list(db, MediaAsset, search, None, None, page, page_size)
+
+
+@router.get("/settings")
+def get_settings(db: Session = Depends(get_db)):
+    return {item.key: item.value for item in db.query(WebsiteSetting).all()}
+
+@router.put("/settings")
+def update_settings(payload: dict, db: Session = Depends(get_db), admin: AdminUser = Depends(get_current_admin)):
+    for key, value in payload.items():
+        if not isinstance(key, str) or len(key) > 120:
+            raise HTTPException(status_code=422, detail="Invalid settings key")
+        setting = db.query(WebsiteSetting).filter(WebsiteSetting.key == key).first()
+        if setting:
+            setting.value = value if isinstance(value, dict) else {"value": value}
+        else:
+            db.add(WebsiteSetting(key=key, value=value if isinstance(value, dict) else {"value": value}))
+    log_activity(db, "updated", "settings", None, f"Website settings updated by {admin.email}")
+    db.commit()
+    return {item.key: item.value for item in db.query(WebsiteSetting).all()}
+
+
+@router.get("/activity")
+def activity(page: int = Query(1, ge=1), page_size: int = Query(30, ge=1, le=100), db: Session = Depends(get_db)):
+    query = db.query(ActivityLog).order_by(desc(ActivityLog.created_at))
+    total = query.count()
+    items = query.offset((page - 1) * page_size).limit(page_size).all()
+    return {"items": [serialize(item, db, False) for item in items], "total": total, "page": page, "page_size": page_size}
