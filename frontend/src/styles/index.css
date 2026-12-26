@@ -257,3 +257,203 @@
 .content-entry-preview>.detail-tags { display:flex; flex-wrap:wrap; gap:7px; margin:20px 0; }
 .content-entry-preview>footer { display:flex; justify-content:flex-end; padding-top:18px; border-top:1px solid var(--color-border); }
 @media(max-width:620px){.editor-header-actions{gap:4px}.editor-header-actions .button{padding:0 9px}.editor-preview-backdrop{padding:7px}.content-entry-preview{margin:6px auto;padding:18px;border-radius:10px}}
+
+
+/* ============================================================
+   PRINT STYLES — تحميل المقال كـ PDF
+   ============================================================ */
+.detail-download-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 14px;
+  border: 1px solid #dce2eb;
+  border-radius: 7px;
+  background: #fff;
+  color: #334a77;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: 0.18s;
+}
+.detail-download-btn:hover {
+  border-color: #245BFF;
+  color: #245BFF;
+  background: #f5f8ff;
+}
+
+/* إخفاء رابط الأدمن في الفوتر عن الزوار — إظهاره فقط للأدمن عبر CSS */
+.footer-admin-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border-radius: 5px;
+  background: #eef3ff;
+  color: #3d5bce !important;
+  font-size: 9px;
+  font-weight: 700;
+  margin-top: 4px;
+}
+.footer-admin-link:hover {
+  background: #dde6ff;
+}
+
+/* أنماط الطباعة */
+@media print {
+  /* إخفاء كل ما لا نريد طباعته */
+  .public-header,
+  .public-footer,
+  .skip-link,
+  .back-link,
+  .detail-sidebar,
+  .detail-gallery,
+  .case-study-footer,
+  .detail-download-btn,
+  .public-menu-toggle,
+  .language-toggle,
+  .theme-toggle { display: none !important; }
+
+  html, body {
+    background: #ffffff !important;
+    color: #000000 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .public-site,
+  .public-main,
+  .public-page,
+  .detail-page,
+  .detail-container,
+  .detail-content-layout,
+  .detail-content {
+    background: #ffffff !important;
+    color: #000000 !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: 100% !important;
+    width: 100% !important;
+    display: block !important;
+    grid-template-columns: 1fr !important;
+    box-shadow: none !important;
+    border: none !important;
+  }
+
+  .detail-header {
+    margin: 0 0 18px 0 !important;
+    text-align: left !important;
+    max-width: 100% !important;
+    padding: 0 !important;
+  }
+
+  .detail-header h1 {
+    color: #000 !important;
+    font-size: 24pt !important;
+    line-height: 1.25 !important;
+    margin: 8px 0 10px 0 !important;
+    letter-spacing: 0 !important;
+  }
+
+  .detail-header > p {
+    color: #333 !important;
+    font-size: 10pt !important;
+    margin: 0 0 10px 0 !important;
+  }
+
+  .detail-eyebrow span {
+    background: #eeeeee !important;
+    color: #333333 !important;
+    font-size: 8pt !important;
+  }
+
+  .detail-meta {
+    color: #555 !important;
+    font-size: 9pt !important;
+    justify-content: flex-start !important;
+    gap: 14px !important;
+  }
+
+  .detail-meta span {
+    color: #444 !important;
+  }
+
+  .detail-cover {
+    max-height: 300px !important;
+    height: auto !important;
+    margin: 12px 0 18px 0 !important;
+    page-break-inside: avoid;
+  }
+
+  .detail-cover img {
+    max-height: 300px !important;
+    width: auto !important;
+    max-width: 100% !important;
+    object-fit: contain !important;
+    border-radius: 4px !important;
+  }
+
+  .detail-content,
+  .markdown-body {
+    font-size: 12pt !important;
+    line-height: 1.7 !important;
+    color: #000 !important;
+  }
+
+  .detail-content h2,
+  .markdown-body h2 {
+    color: #000 !important;
+    font-size: 15pt !important;
+    margin-top: 18pt !important;
+    margin-bottom: 8pt !important;
+    page-break-after: avoid;
+  }
+
+  .detail-content h3,
+  .markdown-body h3 {
+    color: #000 !important;
+    font-size: 13pt !important;
+    page-break-after: avoid;
+  }
+
+  .markdown-body a {
+    color: #000 !important;
+    text-decoration: underline !important;
+  }
+
+  .markdown-body pre {
+    background: #f5f5f5 !important;
+    color: #000 !important;
+    border: 1px solid #dddddd !important;
+    page-break-inside: avoid;
+    font-size: 9pt !important;
+  }
+
+  .markdown-body code {
+    background: #f0f0f0 !important;
+    color: #000 !important;
+  }
+
+  .case-study-section {
+    border-color: #dddddd !important;
+    page-break-inside: avoid;
+  }
+
+  .case-study-section h2 {
+    color: #000 !important;
+  }
+
+  .case-study-copy {
+    color: #222 !important;
+  }
+
+  img, pre, table, blockquote, figure {
+    page-break-inside: avoid;
+  }
+
+  @page {
+    margin: 15mm;
+  }
+}

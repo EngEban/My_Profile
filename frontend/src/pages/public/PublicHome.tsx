@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useState } from 'react'
-import { ArrowRight, ArrowUpRight, BrainCircuit, Braces, Code2, Database, ExternalLink, GraduationCap, Sparkles } from 'lucide-react'
+import { ArrowRight, ArrowUpRight, BrainCircuit, Braces, Code2, Database, Download, ExternalLink, GraduationCap } from 'lucide-react'
 import { Link } from 'react-router-dom'
-import { api, mediaUrl, type PublicItem, type PageResult } from '../../api/client'
+import { api, mediaUrl, type PublicItem } from '../../api/client'
 import { localized, useSite } from '../../site/SiteContext'
 import { useSeo } from '../../hooks/useSeo'
 
 type Profile = {
   display_name?: string; display_name_ar?: string; professional_title?: string; professional_title_ar?: string
   headline?: string; headline_ar?: string; bio?: string; bio_ar?: string; about?: string; about_ar?: string
-  email?: string; avatar?: string; social_links?: Array<{ label?: string; platform?: string; url: string }>
+  email?: string; avatar?: string; cv?: string; social_links?: Array<{ label?: string; platform?: string; url: string }>
   homepage_sections?: Record<string, boolean>
 }
 type Experience = { id: number; role?: string; role_ar?: string; organization?: string; organization_ar?: string; location?: string; location_ar?: string; start_date?: string; end_date?: string; is_current?: boolean }
@@ -91,7 +91,15 @@ export default function PublicHome() {
         <div className="hero-kicker"><span className="hero-kicker-dot" /> {ar ? 'هندسة البرمجيات · الأنظمة الذكية · البحث التقني' : 'SOFTWARE ENGINEERING · APPLIED AI · RESEARCH'}</div>
         <h1>{headline || (ar ? 'أبني برمجيات مدروسة وأنظمة ذكاء اصطناعي عملية.' : 'I build thoughtful software and practical AI systems.')}</h1>
         <p className="hero-bio">{bio || (ar ? 'هندسة البرمجيات والأنظمة الخلفية والذكاء الاصطناعي التطبيقي، من خلال مشاريع وأبحاث تقنية.' : 'Software engineering, backend systems and applied AI, explored through practical projects and technical research.')}</p>
-        <div className="hero-actions"><Link to={pathFor('/projects')} className="button button-dark">{ar ? 'استكشف المشاريع' : 'Explore projects'} <ArrowUpRight size={17} /></Link><Link to={pathFor('/contact')} className="button button-outline">{ar ? 'تواصل معي' : 'Contact me'} <ArrowRight size={16} /></Link></div>
+        <div className="hero-actions">
+          <Link to={pathFor('/projects')} className="button button-dark">{ar ? 'استكشف المشاريع' : 'Explore projects'} <ArrowUpRight size={17} /></Link>
+          <Link to={pathFor('/contact')} className="button button-outline">{ar ? 'تواصل معي' : 'Contact me'} <ArrowRight size={16} /></Link>
+          {profile.cv && (
+            <a href={mediaUrl(profile.cv)} download={`${profileName || 'CV'}.pdf`} className="button button-outline">
+              {ar ? 'تحميل السيرة الذاتية' : 'Download CV'} <Download size={16} />
+            </a>
+          )}
+        </div>
         <div className="hero-socials">{socials.slice(0, 3).map((social, index) => <a key={`${social.url}-${index}`} href={social.url} target="_blank" rel="noreferrer">{social.label || social.platform || social.url} <ExternalLink size={12} /></a>)}{profile.email && <a href={`mailto:${profile.email}`}>{profile.email} <ArrowUpRight size={13} /></a>}</div>
       </div>
       <div className="hero-visual" aria-label={ar ? 'رسم توضيحي لهندسة البرمجيات والذكاء الاصطناعي' : 'Software engineering and AI illustration'}>
