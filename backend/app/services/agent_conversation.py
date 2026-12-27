@@ -1,0 +1,380 @@
+"""Public profile-agent conversation orchestration.
+
+Route handlers stay thin: this module owns session creation, idempotency,
+rate limits, owner-mode handling, intake state transitions, notifications,
+and the transaction boundary around optional provider calls.
+"""
+import secrets
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from typing import Callable
+
+from fastapi import HTTPException
+from sqlalchemy import update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.core.config import settings
+from app.models import AgentLead, AgentLlmUsage, AgentMessage, AgentSession
+from app.services import agent as svc
+from app.services import agent_brain
+from app.services.agent_common import (
+    add_message, enqueue_new_visitor, get_session, hash_value, message_dict,
+)
+from app.services.content import rate_limit_exceeded, record_rate_limit_hit
+from app.services.notifications import enqueue_owner
+
+Notify = Callable[..., object]
+
+
+@dataclass(frozen=True)
+class MessageCommand:
+    session_token: str
+    content: str
+    channel: str = "text"
+    client_message_id: str | None = None
+
+
+@dataclass
+class ConversationOutcome:
+    reply: str | None
+    state: dict
+    lead_created: bool = False
+    prepared: dict | None = None
+    prepared_suffix: str = ""
+
+
+@dataclass
+class _Turn:
+    db: Session
+    session: AgentSession
+    text: str
+    lang: str
+    state: dict
+    intake: dict
+    visitor_count: int
+    visitor_message: AgentMessage
+    notify_new_visitor: Notify
+    notify_owner: Notify
+
+
+def start_session(db: Session, language: str, ip: str) -> dict:
+    if not settings.agent_enabled:
+        raise HTTPException(status_code=503, detail="Agent is disabled")
+    ip_hash = hash_value(ip)
+    if rate_limit_exceeded(db, "agent_session", ip_hash, limit=20, window_seconds=3600):
+        raise HTTPException(status_code=429, detail="Too many sessions. Please try again later.")
+    record_rate_limit_hit(db, "agent_session", ip_hash, window_seconds=3600)
+    token = secrets.token_urlsafe(32)
+    lang = "ar" if language.startswith("ar") else "en"
+    session = AgentSession(token_hash=hash_value(token), language=lang, state={}, ip_hash=ip_hash)
+    db.add(session)
+    db.flush()
+    greeting = svc.DISCLAIMER[lang]
+    greeting_msg = add_message(db, session, "agent", greeting)
+    db.flush()
+    greeting_id = greeting_msg.id
+    db.commit()
+    return {"session_token": token, "language": lang, "greeting": greeting,
+            "llm_enabled": settings.agent_llm_enabled,
+            "greeting_message_id": greeting_id,
+            "suggestions": (["شو خدماتك؟", "اعرض مشاريع الذكاء الاصطناعي", "بدي أطلب مشروع"]
+                            if lang == "ar" else
+                            ["What are your services?", "Show AI projects", "I want to request a project"])}
+
+
+def poll_messages(db: Session, token: str, after_id: int, limit: int) -> dict:
+    if not token:
+        raise HTTPException(status_code=401, detail="Missing agent session header")
+    session = get_session(db, token, allow_closed=True)
+    rows = (db.query(AgentMessage).filter(AgentMessage.session_id == session.id,
+                                          AgentMessage.id > after_id)
+            .order_by(AgentMessage.id.asc()).limit(limit).all())
+    return {"mode": session.mode, "language": session.language,
+            "items": [message_dict(r) for r in rows]}
+
+
+def _reserve_llm_call(db: Session) -> bool:
+    """Atomically reserve one provider call against today's cap."""
+    if not (settings.agent_llm_enabled and settings.agent_llm_api_key
+            and settings.agent_llm_model):
+        return False
+    day = datetime.now(timezone.utc).date().isoformat()
+    if db.get(AgentLlmUsage, day) is None:
+        try:
+            db.add(AgentLlmUsage(day=day, calls=0))
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+    result = db.execute(
+        update(AgentLlmUsage)
+        .where(AgentLlmUsage.day == day,
+               AgentLlmUsage.calls < settings.agent_llm_daily_call_cap)
+        .values(calls=AgentLlmUsage.calls + 1)
+    )
+    db.commit()
+    return result.rowcount == 1
+
+
+def _duplicate_result(db: Session, session_id: int, client_message_id: str | None):
+    if not client_message_id:
+        return None
+    existing = (db.query(AgentMessage)
+                .filter(AgentMessage.session_id == session_id,
+                        AgentMessage.client_message_id == client_message_id)
+                .first())
+    if existing is None:
+        return None
+    if existing.response_payload and existing.response_payload.get("status") != "processing":
+        return {**existing.response_payload, "duplicate": True}
+    raise HTTPException(status_code=409,
+                        detail="Message is still being processed; retry shortly.")
+
+
+def _enforce_limits(db: Session, session: AgentSession, ip: str) -> int:
+    count = db.query(AgentMessage).filter(AgentMessage.session_id == session.id,
+                                          AgentMessage.role == "visitor").count()
+    if count >= settings.agent_max_messages_per_session:
+        raise HTTPException(status_code=429, detail="Session message limit reached. Please use the contact form.")
+    ip_key = hash_value(ip)
+    session_key = hash_value(f"agent-session:{session.id}")
+    if (rate_limit_exceeded(db, "agent_message_ip", ip_key,
+                            limit=settings.agent_message_ip_limit,
+                            window_seconds=settings.agent_message_ip_window_seconds)
+            or rate_limit_exceeded(db, "agent_message_session", session_key,
+                                   limit=settings.agent_message_session_limit,
+                                   window_seconds=settings.agent_message_session_window_seconds)):
+        raise HTTPException(status_code=429, detail="Too many messages. Please try again later.")
+    record_rate_limit_hit(db, "agent_message_ip", ip_key,
+                          window_seconds=settings.agent_message_ip_window_seconds, commit=False)
+    record_rate_limit_hit(db, "agent_message_session", session_key,
+                          window_seconds=settings.agent_message_session_window_seconds, commit=False)
+    return count
+
+
+def _record_visitor_message(db, session, command, text, lang):
+    prior_state = dict(session.state or {})
+    if not (prior_state.get("intake_field") or prior_state.get("awaiting_confirmation")):
+        # Outside intake the visitor may switch language. During intake,
+        # emails, phone numbers, URLs and names must never switch it.
+        lang = svc.detect_language(text, session.language)
+        session.language = lang
+    visitor_msg = add_message(db, session, "visitor", text,
+                              "voice" if command.channel == "voice" else "text",
+                              client_message_id=command.client_message_id)
+    if command.client_message_id:
+        visitor_msg.response_payload = {"status": "processing"}
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        duplicate = _duplicate_result(db, session.id, command.client_message_id)
+        if duplicate is not None:
+            return lang, None, duplicate
+        raise HTTPException(status_code=409,
+                            detail="Message is still being processed; retry shortly.")
+    return lang, visitor_msg, None
+
+
+def _notify_first_visitor(turn: _Turn) -> None:
+    if turn.visitor_count == 0 and turn.session.notified_at is None:
+        turn.session.notified_at = datetime.now(timezone.utc)
+        turn.session.last_owner_notified_at = turn.session.notified_at
+        turn.notify_new_visitor(
+            turn.db, "A visitor started talking to your profile agent",
+            f"Language: {turn.lang}\nFirst message: {turn.text[:500]}\n"
+            "The conversation is stored; open the admin dashboard to take over, "
+            "or the agent will focus on the work essentials and record the request.")
+
+
+def _handle_owner_mode(turn: _Turn) -> ConversationOutcome:
+    now = datetime.now(timezone.utc)
+    last = turn.session.last_owner_notified_at
+    if last is not None and last.tzinfo is None:
+        last = last.replace(tzinfo=timezone.utc)
+    if last is None or now - last >= timedelta(minutes=10):
+        turn.session.last_owner_notified_at = now
+        turn.notify_owner(turn.db, "New visitor message in your profile agent chat",
+                          f"Session #{turn.session.id} ({turn.lang}): {turn.text[:500]}\n"
+                          "Open the admin dashboard to reply.")
+    reply = None
+    if not turn.session.owner_ack_sent:
+        turn.session.owner_ack_sent = True
+        reply = ("وصلت رسالتك لإيبان مباشرة، وهو بيرد عليك هنا." if turn.lang == "ar"
+                 else "Your message reached Eban directly; he will reply here.")
+    return ConversationOutcome(reply=reply, state=turn.state)
+
+
+def _cancel_outcome(lang: str) -> ConversationOutcome:
+    return ConversationOutcome(
+        reply=("تمام، ما أرسلت شي. بقدر أساعدك بشي تاني أو نبدأ من جديد."
+               if lang == "ar" else
+               "Okay, nothing was sent. I can help with something else or start again."),
+        state={})
+
+
+def _handle_confirmation(turn: _Turn) -> ConversationOutcome:
+    edit = svc.parse_field_edit(turn.text)
+    if edit:
+        field_name, value = edit
+        if field_name == "contact" and not svc.valid_contact(value):
+            return ConversationOutcome(
+                reply=("وسيلة التواصل مش صحيحة. اكتب إيميل صحيح أو رقم هاتف/واتساب صحيح، وبعدها أكد الإرسال."
+                       if turn.lang == "ar" else
+                       "That contact doesn't look valid. Write a valid email or phone/WhatsApp number, then confirm sending."),
+                state=turn.state)
+        turn.intake[field_name] = value[:1000]
+        state = {"intake": turn.intake, "awaiting_confirmation": True}
+        return ConversationOutcome(reply=svc.summary_text(turn.intake, turn.lang), state=state)
+    if svc.confirmation(turn.text) == "yes":
+        cls = svc.classify(turn.intake)
+        lead = AgentLead(session_id=turn.session.id,
+                         summary=svc.summary_text(turn.intake, turn.lang),
+                         draft_reply=svc.draft_reply(turn.intake, turn.lang), **cls,
+                         **{k: str(turn.intake.get(k) or "") for k in svc.INTAKE_FIELDS})
+        turn.db.add(lead)
+        turn.db.flush()
+        turn.notify_owner(
+            turn.db, f"New classified portfolio lead #{lead.id} ({cls['priority']})",
+            f"{lead.summary}\n\nPriority: {cls['priority']} · Fit: {cls['fit']} · "
+            f"Seriousness: {cls['seriousness']}\nReview in the admin dashboard. "
+            "No price, date, or acceptance was promised.")
+        return ConversationOutcome(
+            reply=("تم، وصل طلبك لإيبان مصنّفاً وجاهزاً للمراجعة، وهو بيرد عليك بنفسه بالقرار النهائي."
+                   if turn.lang == "ar" else
+                   "Done — your request reached Eban classified and ready for review. He will reply himself with the final decision."),
+            state={"lead_id": lead.id}, lead_created=True)
+    if svc.confirmation(turn.text) == "no" or svc.is_cancel(turn.text):
+        return _cancel_outcome(turn.lang)
+    state = {"intake": turn.intake, "awaiting_confirmation": True}
+    prefix = "مش واضح إذا بدك أرسله.\n" if turn.lang == "ar" else "I didn't catch whether to send it.\n"
+    return ConversationOutcome(reply=prefix + svc.summary_text(turn.intake, turn.lang), state=state)
+
+
+def _handle_intake_field(turn: _Turn) -> ConversationOutcome:
+    field_name = turn.state["intake_field"]
+    if svc.is_cancel(turn.text):
+        return _cancel_outcome(turn.lang)
+    if svc.is_question(turn.text):
+        prepared = agent_brain.prepare_answer(turn.db, turn.text, turn.lang, [])
+        if not prepared.get("fallback"):
+            prepared["fallback"] = svc.knowledge_answer(turn.db, turn.text, turn.lang)
+        return ConversationOutcome(
+            reply=None, state={"intake": turn.intake, "intake_field": field_name},
+            prepared=prepared, prepared_suffix="\n\n" + svc.QUESTIONS[turn.lang][field_name])
+    if field_name == "contact" and not svc.valid_contact(turn.text):
+        return ConversationOutcome(
+            reply=("وسيلة التواصل مش صحيحة. اكتب إيميل صحيح أو رقم هاتف/واتساب صحيح."
+                   if turn.lang == "ar" else
+                   "That contact doesn't look valid. Write a valid email or phone/WhatsApp number."),
+            state={"intake": turn.intake, "intake_field": field_name})
+    turn.intake[field_name] = turn.text[:1000]
+    next_field = svc.next_intake_field(turn.intake)
+    if next_field:
+        return ConversationOutcome(
+            reply=svc.QUESTIONS[turn.lang][next_field],
+            state={"intake": turn.intake, "intake_field": next_field})
+    return ConversationOutcome(
+        reply=svc.summary_text(turn.intake, turn.lang),
+        state={"intake": turn.intake, "awaiting_confirmation": True})
+
+
+def _handle_new_intake(turn: _Turn) -> ConversationOutcome:
+    if turn.session.notified_at is None:
+        turn.session.notified_at = datetime.now(timezone.utc)
+        turn.session.last_owner_notified_at = turn.session.notified_at
+        turn.notify_new_visitor(
+            turn.db, "A serious visitor started talking to your profile agent",
+            f"Language: {turn.lang}\nFirst message: {turn.text[:500]}\n"
+            "Open the admin dashboard to take over, or the agent will record and classify the request.")
+    turn.intake.setdefault("initial_message", turn.text[:500])
+    first = svc.next_intake_field(turn.intake)
+    prefix = svc.commitment_reply(turn.lang) + "\n" if svc.asks_commitment(turn.text) else ""
+    return ConversationOutcome(
+        reply=prefix + svc.QUESTIONS[turn.lang][first],
+        state={"intake": turn.intake, "intake_field": first})
+
+
+def _prepare_general_answer(turn: _Turn) -> ConversationOutcome:
+    history_rows = (turn.db.query(AgentMessage)
+                    .filter(AgentMessage.session_id == turn.session.id,
+                            AgentMessage.id != turn.visitor_message.id)
+                    .order_by(AgentMessage.id.desc()).limit(10).all())
+    history = [{"role": r.role, "content": r.content} for r in reversed(history_rows)]
+    prepared = agent_brain.prepare_answer(turn.db, turn.text, turn.lang, history)
+    if not prepared.get("fallback"):
+        prepared["fallback"] = svc.knowledge_answer(turn.db, turn.text, turn.lang)
+    suffix = svc.FOCUS_STEER[turn.lang] if turn.visitor_count + 1 >= svc.FOCUS_STEER_AFTER else ""
+    return ConversationOutcome(reply=None, state=turn.state, prepared=prepared,
+                               prepared_suffix=suffix)
+
+
+def _route_turn(turn: _Turn) -> ConversationOutcome:
+    if turn.session.mode == "owner":
+        return _handle_owner_mode(turn)
+    if svc.is_forbidden(turn.text):
+        return ConversationOutcome(reply=svc.forbidden_reply(turn.lang), state=turn.state)
+    if turn.state.get("awaiting_confirmation"):
+        return _handle_confirmation(turn)
+    if turn.state.get("intake_field"):
+        return _handle_intake_field(turn)
+    if svc.asks_commitment(turn.text) or svc.wants_intake(turn.text):
+        return _handle_new_intake(turn)
+    return _prepare_general_answer(turn)
+
+
+def _complete_prepared(db, session, visitor_msg, outcome, lang):
+    """End the DB transaction before any provider call, then reload rows."""
+    session_id, visitor_message_id = session.id, visitor_msg.id
+    session.state = outcome.state
+    db.commit()
+    allow_provider = _reserve_llm_call(db)
+    db.rollback()
+    answer = agent_brain.complete_prepared(outcome.prepared, lang,
+                                           allow_provider=allow_provider)
+    if not answer:
+        answer = ("ما عندي جواب منشور عن هاد السؤال، وما بدي أخترع. بقدر أستلم طلبك أو سؤالك وأوصله لإيبان — اكتب «بدي أطلب مشروع»."
+                  if lang == "ar" else
+                  "I don't have a published answer for that and won't invent one. I can record your request for Eban — write 'I want to request a project'.")
+        if outcome.prepared_suffix.startswith("\n\n"):
+            answer = ("ما عندي جواب منشور عن هاد السؤال، وما بدي أخترع." if lang == "ar"
+                      else "I don't have a published answer for that and won't invent one.")
+    outcome.reply = answer + outcome.prepared_suffix
+    return db.get(AgentSession, session_id), db.get(AgentMessage, visitor_message_id)
+
+
+def send_message(db: Session, command: MessageCommand, ip: str, *,
+                 notify_new_visitor: Notify = enqueue_new_visitor,
+                 notify_owner: Notify = enqueue_owner) -> dict:
+    if not settings.agent_enabled:
+        raise HTTPException(status_code=503, detail="Agent is disabled")
+    session = get_session(db, command.session_token)
+    duplicate = _duplicate_result(db, session.id, command.client_message_id)
+    if duplicate is not None:
+        return duplicate
+    count = _enforce_limits(db, session, ip)
+    text = command.content.strip()
+    lang, visitor_msg, duplicate = _record_visitor_message(
+        db, session, command, text, session.language)
+    if duplicate is not None:
+        return duplicate
+    state = dict(session.state or {})
+    turn = _Turn(db=db, session=session, text=text, lang=lang, state=state,
+                 intake=dict(state.get("intake") or {}), visitor_count=count,
+                 visitor_message=visitor_msg, notify_new_visitor=notify_new_visitor,
+                 notify_owner=notify_owner)
+    _notify_first_visitor(turn)
+    outcome = _route_turn(turn)
+    if outcome.prepared is not None:
+        session, visitor_msg = _complete_prepared(db, session, visitor_msg, outcome, lang)
+    session.state = outcome.state
+    reply_msg = add_message(db, session, "agent", outcome.reply) if outcome.reply else None
+    db.flush()
+    result = {"reply": outcome.reply, "language": lang,
+              "lead_created": outcome.lead_created, "mode": session.mode,
+              "visitor_message_id": visitor_msg.id,
+              "reply_message_id": reply_msg.id if reply_msg else None}
+    if command.client_message_id:
+        visitor_msg.response_payload = result
+    db.commit()
+    return result
