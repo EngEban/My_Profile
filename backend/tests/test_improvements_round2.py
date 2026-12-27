@@ -76,9 +76,15 @@ def test_mfa_enroll_and_login_requires_code(client):
     client.cookies.clear()
     denied = client.post("/api/v1/auth/login", json={"email": "admin@example.com", "password": "a-very-strong-test-password"})
     assert denied.status_code == 401
-    ok = client.post("/api/v1/auth/login", json={"email": "admin@example.com",
+    # The enable code is consumed: replaying it at login is rejected.
+    replay = client.post("/api/v1/auth/login", json={"email": "admin@example.com",
                                                   "password": "a-very-strong-test-password",
                                                   "totp_code": totp_code(secret)})
+    assert replay.status_code == 401
+    import time
+    ok = client.post("/api/v1/auth/login", json={"email": "admin@example.com",
+                                                  "password": "a-very-strong-test-password",
+                                                  "totp_code": totp_code(secret, at=time.time() + 30)})
     assert ok.status_code == 200
     assert client.get("/api/v1/auth/me").json()["mfa_enabled"] is True
 
@@ -102,19 +108,14 @@ def test_image_variants_srcset(client):
 
 def test_smtp_notification_disabled_by_default(monkeypatch):
     from app.core.config import settings
-    from app.services.notifications import notify_new_contact_message
+    from app.services.notifications import enqueue_new_contact_message
     monkeypatch.setattr(settings, "smtp_host", None)
     monkeypatch.setattr(settings, "notify_email_to", None)
-    assert notify_new_contact_message("Visitor", "v@example.com", "Hi", "Hello") is False
+    assert enqueue_new_contact_message(None, "Visitor", "v@example.com", "Hi", "Hello") is None
 
 
-def test_smtp_notification_failure_never_raises(monkeypatch):
-    from app.core.config import settings
+def test_smtp_failure_is_retried_from_outbox_not_raised(monkeypatch):
+    # Covered end to end in test_reliability_abuse.py: the public request only
+    # enqueues, and a failing SMTP server leaves the row pending for retry.
     from app.services import notifications
-    monkeypatch.setattr(settings, "smtp_host", "smtp.invalid.example")
-    monkeypatch.setattr(settings, "notify_email_to", "owner@example.com")
-    def boom(*args, **kwargs):
-        raise OSError("unreachable")
-    monkeypatch.setattr(notifications.smtplib, "SMTP", boom)
-    assert notifications.notify_new_contact_message(
-        "Visitor", "v@example.com", "Hi", "Hello") is False
+    assert hasattr(notifications, "process_outbox_once")

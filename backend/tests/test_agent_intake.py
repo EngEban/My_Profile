@@ -64,7 +64,7 @@ def test_classify_table(data, fit, priority):
 
 def test_full_intake_arabic_keeps_language_validates_contact_and_confirms_with_period(monkeypatch):
     import app.api.agent as agent_api
-    monkeypatch.setattr(agent_api, "notify_owner", lambda s, b: True)
+    monkeypatch.setattr(agent_api, "enqueue_owner", lambda db, s, b: True)
     with TestClient(app) as client:
         token = _session(client, "ar")
         assert "اسمك" in _msg(client, token, "بدي أطلب مشروع")["reply"]
@@ -94,7 +94,7 @@ def test_full_intake_arabic_keeps_language_validates_contact_and_confirms_with_p
 
 def test_full_intake_english_cancel_question_and_invalid_contact(monkeypatch):
     import app.api.agent as agent_api
-    monkeypatch.setattr(agent_api, "notify_owner", lambda s, b: True)
+    monkeypatch.setattr(agent_api, "enqueue_owner", lambda db, s, b: True)
     with TestClient(app) as client:
         token = _session(client, "en")
         assert "name" in _msg(client, token, "I want to request a project")["reply"].lower()
@@ -115,7 +115,7 @@ def test_full_intake_english_cancel_question_and_invalid_contact(monkeypatch):
 
 def test_cancel_during_intake_arabic(monkeypatch):
     import app.api.agent as agent_api
-    monkeypatch.setattr(agent_api, "notify_owner", lambda s, b: True)
+    monkeypatch.setattr(agent_api, "enqueue_owner", lambda db, s, b: True)
     with TestClient(app) as client:
         token = _session(client, "ar")
         _msg(client, token, "بدي أطلب مشروع")

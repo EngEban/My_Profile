@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, JSON, Index
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, JSON, Index, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base
 
@@ -27,6 +27,7 @@ class AdminUser(TimestampMixin, Base):
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     mfa_secret_encrypted: Mapped[str | None] = mapped_column(String(500))
     mfa_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    mfa_last_used_step: Mapped[int | None] = mapped_column(Integer)
 
 
 class MediaAsset(TimestampMixin, Base):
@@ -318,13 +319,45 @@ class AgentSession(TimestampMixin, Base):
 
 class AgentMessage(Base):
     __tablename__ = "agent_messages"
-    __table_args__ = (Index("ix_agent_messages_session_created", "session_id", "created_at"),)
+    __table_args__ = (
+        Index("ix_agent_messages_session_created", "session_id", "created_at"),
+        Index("uq_agent_messages_session_client_id", "session_id", "client_message_id",
+              unique=True, sqlite_where=text("client_message_id IS NOT NULL"),
+              postgresql_where=text("client_message_id IS NOT NULL")),
+    )
     id: Mapped[int] = mapped_column(primary_key=True)
     session_id: Mapped[int] = mapped_column(ForeignKey("agent_sessions.id", ondelete="CASCADE"), index=True, nullable=False)
     role: Mapped[str] = mapped_column(String(20), nullable=False)  # visitor|agent|owner
     content: Mapped[str] = mapped_column(Text, nullable=False)
     channel: Mapped[str] = mapped_column(String(10), default="text", nullable=False)  # text|voice
+    client_message_id: Mapped[str | None] = mapped_column(String(128))
+    response_payload: Mapped[dict | None] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class NotificationOutbox(TimestampMixin, Base):
+    """Durable email outbox; workers claim rows atomically before sending."""
+    __tablename__ = "notification_outbox"
+    __table_args__ = (Index("ix_notification_outbox_due", "status", "next_attempt_at"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(40), nullable=False)
+    recipient: Mapped[str] = mapped_column(String(255), nullable=False)
+    subject: Mapped[str] = mapped_column(String(500), nullable=False)
+    body: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    reply_to: Mapped[str | None] = mapped_column(String(255))
+    status: Mapped[str] = mapped_column(String(20), default="pending", index=True, nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    lock_token: Mapped[str | None] = mapped_column(String(64))
+    last_error: Mapped[str] = mapped_column(String(500), default="", nullable=False)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class AgentLlmUsage(Base):
+    __tablename__ = "agent_llm_usage"
+    day: Mapped[str] = mapped_column(String(10), primary_key=True)  # UTC YYYY-MM-DD
+    calls: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
 
 class AgentLead(TimestampMixin, Base):

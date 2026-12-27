@@ -51,9 +51,10 @@ def test_history_order_excludes_current_and_keeps_oldest(monkeypatch):
     import app.api.agent as agent_api
     from app.main import app
     captured = []
-    monkeypatch.setattr(agent_api, "notify_owner", lambda s, b: True)
-    monkeypatch.setattr(agent_api.agent_brain, "answer",
-                        lambda db, text, lang, history=None: captured.append(list(history or [])) or "ok")
+    monkeypatch.setattr(agent_api, "enqueue_owner", lambda db, s, b: True)
+    monkeypatch.setattr(agent_api.agent_brain, "prepare_answer",
+                        lambda db, text, lang, history=None: captured.append(list(history or [])) or
+                        {"chunks": [], "messages": [], "fallback": "ok", "llm_available": False})
     with TestClient(app) as client:
         data = client.post("/api/v1/public/agent/session", json={"language": "en"}).json()
         token = data["session_token"]

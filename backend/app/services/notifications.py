@@ -1,56 +1,163 @@
-"""Optional SMTP notification for new contact messages.
+"""Durable notification outbox.
 
-Disabled unless the operator sets SMTP_HOST and NOTIFY_EMAIL_TO.
-Failures are logged and never break the public contact endpoint.
+Public requests only enqueue rows in their own database transaction. A
+background worker (started by the app lifespan) claims due rows atomically,
+sends them via the optional SMTP settings, and retries with backoff. The
+atomic claim means multiple workers cannot send the same row twice.
 """
 import logging
+import secrets
 import smtplib
+from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 
+from sqlalchemy import or_, update
+from sqlalchemy.orm import Session
+
 from app.core.config import settings
+from app.models import NotificationOutbox
 
 logger = logging.getLogger(__name__)
+STALE_LOCK_SECONDS = 300
 
 
-def notify_new_contact_message(name: str, email: str, subject: str, message: str) -> bool:
-    if not settings.smtp_host or not settings.notify_email_to:
-        return False
-    msg = EmailMessage()
-    msg["Subject"] = f"New portfolio contact message: {subject or '(no subject)'}"
-    msg["From"] = settings.smtp_from or settings.smtp_username or "portfolio@localhost"
-    msg["To"] = settings.notify_email_to
-    msg["Reply-To"] = email
-    msg.set_content(f"From: {name} <{email}>\nSubject: {subject}\n\n{message}\n")
-    try:
-        with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=10) as smtp:
-            if settings.smtp_use_tls:
-                smtp.starttls()
-            if settings.smtp_username and settings.smtp_password:
-                smtp.login(settings.smtp_username, settings.smtp_password)
-            smtp.send_message(msg)
-        return True
-    except Exception:  # notification must never break message intake
-        logger.exception("Contact notification email failed")
-        return False
+def _configured() -> bool:
+    return bool(settings.smtp_host and settings.notify_email_to)
 
 
-def notify_owner(subject: str, body: str) -> bool:
-    """Email the owner via the same optional SMTP settings; never raises."""
-    if not settings.smtp_host or not settings.notify_email_to:
-        return False
+def enqueue_notification(db: Session, kind: str, subject: str, body: str,
+                         reply_to: str | None = None) -> NotificationOutbox | None:
+    """Queue an owner email; returns None when SMTP notification is disabled."""
+    if not _configured():
+        return None
+    row = NotificationOutbox(
+        kind=kind, recipient=settings.notify_email_to or "",
+        subject=subject[:500], body=body, reply_to=reply_to,
+        status="pending", attempts=0,
+        next_attempt_at=datetime.now(timezone.utc),
+    )
+    db.add(row)
+    db.flush()
+    return row
+
+
+def enqueue_owner(db: Session, subject: str, body: str) -> NotificationOutbox | None:
+    return enqueue_notification(db, "owner", subject, body)
+
+
+def enqueue_new_contact_message(db: Session, name: str, email: str,
+                                subject: str, message: str) -> NotificationOutbox | None:
+    return enqueue_notification(
+        db, "contact",
+        f"New portfolio contact message: {subject or '(no subject)'}",
+        f"From: {name} <{email}>\nSubject: {subject}\n\n{message}\n",
+        reply_to=email,
+    )
+
+
+def _send_email(recipient: str, subject: str, body: str,
+                reply_to: str | None = None) -> None:
     msg = EmailMessage()
     msg["Subject"] = subject
     msg["From"] = settings.smtp_from or settings.smtp_username or "portfolio@localhost"
-    msg["To"] = settings.notify_email_to
+    msg["To"] = recipient
+    if reply_to:
+        msg["Reply-To"] = reply_to
     msg.set_content(body)
-    try:
-        with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=10) as smtp:
-            if settings.smtp_use_tls:
-                smtp.starttls()
-            if settings.smtp_username and settings.smtp_password:
-                smtp.login(settings.smtp_username, settings.smtp_password)
-            smtp.send_message(msg)
-        return True
-    except Exception:
-        logger.exception("Owner notification email failed")
-        return False
+    with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=10) as smtp:
+        if settings.smtp_use_tls:
+            smtp.starttls()
+        if settings.smtp_username and settings.smtp_password:
+            smtp.login(settings.smtp_username, settings.smtp_password)
+        smtp.send_message(msg)
+
+
+def _claim(db: Session, row_id: int, now: datetime) -> str | None:
+    """Atomically claim one due row; only one worker can win."""
+    token = secrets.token_hex(16)
+    stale_before = now - timedelta(seconds=STALE_LOCK_SECONDS)
+    result = db.execute(
+        update(NotificationOutbox)
+        .where(
+            NotificationOutbox.id == row_id,
+            NotificationOutbox.next_attempt_at <= now,
+            or_(
+                NotificationOutbox.status == "pending",
+                (NotificationOutbox.status == "processing")
+                & (NotificationOutbox.locked_at <= stale_before),
+            ),
+        )
+        .values(status="processing", locked_at=now, lock_token=token)
+    )
+    db.commit()
+    return token if result.rowcount == 1 else None
+
+
+def process_outbox_once(db: Session, limit: int = 10,
+                        now: datetime | None = None) -> dict:
+    """Send due outbox rows once. Safe to run from several workers."""
+    now = now or datetime.now(timezone.utc)
+    if not _configured():
+        return {"attempted": 0, "sent": 0, "failed": 0}
+    stale_before = now - timedelta(seconds=STALE_LOCK_SECONDS)
+    candidate_ids = [row_id for (row_id,) in (
+        db.query(NotificationOutbox.id)
+        .filter(
+            NotificationOutbox.next_attempt_at <= now,
+            or_(
+                NotificationOutbox.status == "pending",
+                (NotificationOutbox.status == "processing")
+                & (NotificationOutbox.locked_at <= stale_before),
+            ),
+        )
+        .order_by(NotificationOutbox.next_attempt_at.asc(), NotificationOutbox.id.asc())
+        .limit(limit).all()
+    )]
+    db.rollback()  # end the read transaction before claiming/sending
+    attempted = sent = failed = 0
+    for row_id in candidate_ids:
+        token = _claim(db, row_id, now)
+        if not token:
+            continue
+        row = db.get(NotificationOutbox, row_id)
+        if row is None or row.lock_token != token:
+            db.rollback()
+            continue
+        recipient, subject, body, reply_to = row.recipient, row.subject, row.body, row.reply_to
+        attempts = row.attempts + 1
+        db.rollback()  # no DB transaction held during the SMTP call
+        attempted += 1
+        try:
+            _send_email(recipient, subject, body, reply_to)
+        except Exception as exc:  # retry with backoff, never break callers
+            logger.exception("Notification outbox send failed (row %s)", row_id)
+            exhausted = attempts >= settings.notification_outbox_max_attempts
+            backoff = min(3600, 30 * (2 ** (attempts - 1)))
+            db.execute(
+                update(NotificationOutbox)
+                .where(NotificationOutbox.id == row_id,
+                       NotificationOutbox.lock_token == token)
+                .values(
+                    status="failed" if exhausted else "pending",
+                    attempts=attempts,
+                    next_attempt_at=now + timedelta(seconds=backoff),
+                    locked_at=None, lock_token=None,
+                    last_error=f"{type(exc).__name__}: {exc}"[:500],
+                    body="" if exhausted else body,
+                    reply_to=None if exhausted else reply_to,
+                )
+            )
+            db.commit()
+            failed += 1
+        else:
+            db.execute(
+                update(NotificationOutbox)
+                .where(NotificationOutbox.id == row_id,
+                       NotificationOutbox.lock_token == token)
+                .values(status="sent", attempts=attempts, sent_at=now,
+                        locked_at=None, lock_token=None, last_error="",
+                        body="", reply_to=None)
+            )
+            db.commit()
+            sent += 1
+    return {"attempted": attempted, "sent": sent, "failed": failed}

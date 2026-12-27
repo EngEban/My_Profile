@@ -39,6 +39,7 @@ export default function AgentChat({ language }: { language: 'ar' | 'en' }) {
   const tokenRef = useRef('')
   const lastIdRef = useRef(0)
   const idleRef = useRef(0)
+  const pendingRef = useRef<{ content: string; clientMessageId: string } | null>(null)
 
   useEffect(() => { logRef.current?.scrollTo({ top: logRef.current.scrollHeight }) }, [messages, open])
 
@@ -152,8 +153,16 @@ export default function AgentChat({ language }: { language: 'ar' | 'en' }) {
     if (!content || busy) return
     setBusy(true); setError(''); setInput('')
     setMessages(m => [...m, { role: 'visitor', content }])
+    // Reuse the same client_message_id when retrying the same content after
+    // a timeout, so the server returns the stored reply instead of duplicating.
+    const clientMessageId = pendingRef.current?.content === content
+      ? pendingRef.current.clientMessageId
+      : (window.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`)
+    pendingRef.current = { content, clientMessageId }
     const attempt = async (sessionToken: string) =>
-      (await api.post('/public/agent/message', { session_token: sessionToken, content, channel })).data
+      (await api.post('/public/agent/message',
+        { session_token: sessionToken, content, channel, client_message_id: clientMessageId },
+        { timeout: 15000 })).data
     try {
       let data
       try {
@@ -173,7 +182,9 @@ export default function AgentChat({ language }: { language: 'ar' | 'en' }) {
          ...(data.reply ? [{ id: data.reply_message_id, role: 'agent' as const, content: data.reply }] : [])],
       ))
       idleRef.current = 0
+      pendingRef.current = null
     } catch {
+      setInput(content)
       setError(ar ? 'تعذر الإرسال، حاول مرة أخرى أو استخدم نموذج التواصل.' : 'Could not send; retry or use the contact form.')
     } finally { setBusy(false) }
   }

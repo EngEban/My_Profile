@@ -5,16 +5,18 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field
+from sqlalchemy import update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_admin
 from app.core.config import settings
 from app.db.session import get_db
-from app.models import AgentLead, AgentMessage, AgentSession
+from app.models import AgentLead, AgentLlmUsage, AgentMessage, AgentSession
 from app.services import agent as svc
 from app.services import agent_brain
 from app.services.content import rate_limit_exceeded, record_rate_limit_hit
-from app.services.notifications import notify_owner
+from app.services.notifications import enqueue_notification, enqueue_owner
 
 public_router = APIRouter(prefix="/public/agent", tags=["Profile Agent"])
 admin_router = APIRouter(prefix="/admin/agent", tags=["Profile Agent Admin"],
@@ -29,6 +31,8 @@ class MessageInput(BaseModel):
     session_token: str = Field(min_length=16, max_length=128)
     content: str = Field(min_length=1, max_length=2000)
     channel: str = Field(default="text", max_length=10)
+    client_message_id: str | None = Field(default=None, min_length=1, max_length=128,
+                                           pattern=r"^[A-Za-z0-9._:-]+$")
 
 
 class LeadStatusInput(BaseModel):
@@ -62,10 +66,46 @@ def _admin_session(db: Session, session_id: int) -> AgentSession:
     return session
 
 
-def _add(db, session, role, content, channel="text"):
-    msg = AgentMessage(session_id=session.id, role=role, content=content, channel=channel)
+def _add(db, session, role, content, channel="text", client_message_id=None):
+    msg = AgentMessage(session_id=session.id, role=role, content=content, channel=channel,
+                       client_message_id=client_message_id)
     db.add(msg)
     return msg
+
+
+def _enqueue_new_visitor(db, subject, body):
+    """Queue a new-visitor email subject to a global throttle."""
+    key = _hash("agent-new-visitor-email")
+    if rate_limit_exceeded(db, "agent_new_visitor_email", key,
+                           limit=settings.agent_new_visitor_email_limit,
+                           window_seconds=settings.agent_new_visitor_email_window_seconds):
+        return None
+    record_rate_limit_hit(db, "agent_new_visitor_email", key,
+                          window_seconds=settings.agent_new_visitor_email_window_seconds,
+                          commit=False)
+    return enqueue_notification(db, "new_visitor", subject, body)
+
+
+def _reserve_llm_call(db: Session) -> bool:
+    """Atomically reserve one provider call against today's cap."""
+    if not (settings.agent_llm_enabled and settings.agent_llm_api_key
+            and settings.agent_llm_model):
+        return False
+    day = datetime.now(timezone.utc).date().isoformat()
+    if db.get(AgentLlmUsage, day) is None:
+        try:
+            db.add(AgentLlmUsage(day=day, calls=0))
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+    result = db.execute(
+        update(AgentLlmUsage)
+        .where(AgentLlmUsage.day == day,
+               AgentLlmUsage.calls < settings.agent_llm_daily_call_cap)
+        .values(calls=AgentLlmUsage.calls + 1)
+    )
+    db.commit()
+    return result.rowcount == 1
 
 
 @public_router.post("/session")
@@ -96,14 +136,38 @@ def start_session(payload: SessionInput, request: Request, db: Session = Depends
 
 
 @public_router.post("/message")
-def send_message(payload: MessageInput, db: Session = Depends(get_db)):
+def send_message(payload: MessageInput, request: Request, db: Session = Depends(get_db)):
     if not settings.agent_enabled:
         raise HTTPException(status_code=503, detail="Agent is disabled")
     session = _session(db, payload.session_token)
+    if payload.client_message_id:
+        existing = (db.query(AgentMessage)
+                    .filter(AgentMessage.session_id == session.id,
+                            AgentMessage.client_message_id == payload.client_message_id)
+                    .first())
+        if existing is not None:
+            if existing.response_payload and existing.response_payload.get("status") != "processing":
+                return {**existing.response_payload, "duplicate": True}
+            raise HTTPException(status_code=409,
+                                detail="Message is still being processed; retry shortly.")
     count = db.query(AgentMessage).filter(AgentMessage.session_id == session.id,
                                           AgentMessage.role == "visitor").count()
     if count >= settings.agent_max_messages_per_session:
         raise HTTPException(status_code=429, detail="Session message limit reached. Please use the contact form.")
+    ip = request.client.host if request.client else "unknown"
+    ip_key = _hash(ip)
+    session_key = _hash(f"agent-session:{session.id}")
+    if (rate_limit_exceeded(db, "agent_message_ip", ip_key,
+                            limit=settings.agent_message_ip_limit,
+                            window_seconds=settings.agent_message_ip_window_seconds)
+            or rate_limit_exceeded(db, "agent_message_session", session_key,
+                                   limit=settings.agent_message_session_limit,
+                                   window_seconds=settings.agent_message_session_window_seconds)):
+        raise HTTPException(status_code=429, detail="Too many messages. Please try again later.")
+    record_rate_limit_hit(db, "agent_message_ip", ip_key,
+                          window_seconds=settings.agent_message_ip_window_seconds, commit=False)
+    record_rate_limit_hit(db, "agent_message_session", session_key,
+                          window_seconds=settings.agent_message_session_window_seconds, commit=False)
     text = payload.content.strip()
     prior_state = dict(session.state or {})
     if prior_state.get("intake_field") or prior_state.get("awaiting_confirmation"):
@@ -113,21 +177,43 @@ def send_message(payload: MessageInput, db: Session = Depends(get_db)):
     else:
         lang = svc.detect_language(text, session.language)
         session.language = lang
-    visitor_msg = _add(db, session, "visitor", text, "voice" if payload.channel == "voice" else "text")
-    db.flush()
+    session_id = session.id
+    visitor_msg = _add(db, session, "visitor", text,
+                       "voice" if payload.channel == "voice" else "text",
+                       client_message_id=payload.client_message_id)
+    if payload.client_message_id:
+        visitor_msg.response_payload = {"status": "processing"}
+    try:
+        db.flush()
+    except IntegrityError:
+        # Concurrent retry with the same client_message_id won the insert.
+        db.rollback()
+        existing = (db.query(AgentMessage)
+                    .filter(AgentMessage.session_id == session_id,
+                            AgentMessage.client_message_id == payload.client_message_id)
+                    .first())
+        if existing is not None and existing.response_payload \
+                and existing.response_payload.get("status") != "processing":
+            return {**existing.response_payload, "duplicate": True}
+        raise HTTPException(status_code=409,
+                            detail="Message is still being processed; retry shortly.")
+    visitor_message_id = visitor_msg.id
     # The agent is authorized to store the conversation and notify the owner
-    # as soon as a client starts talking, not only on serious intent.
+    # as soon as a client starts talking, not only on serious intent. The
+    # email is queued in the outbox, never sent inside this request.
     if count == 0 and session.notified_at is None:
         session.notified_at = datetime.now(timezone.utc)
         session.last_owner_notified_at = session.notified_at
-        notify_owner("A visitor started talking to your profile agent",
-                     f"Language: {lang}\nFirst message: {text[:500]}\n"
-                     "The conversation is stored; open the admin dashboard to take over, "
-                     "or the agent will focus on the work essentials and record the request.")
+        _enqueue_new_visitor(db, "A visitor started talking to your profile agent",
+                             f"Language: {lang}\nFirst message: {text[:500]}\n"
+                             "The conversation is stored; open the admin dashboard to take over, "
+                             "or the agent will focus on the work essentials and record the request.")
     state = dict(session.state or {})
     intake = dict(state.get("intake") or {})
     reply = None
     lead_created = False
+    prepared = None
+    prepared_suffix = ""
 
     if session.mode == "owner":
         now = datetime.now(timezone.utc)
@@ -136,9 +222,9 @@ def send_message(payload: MessageInput, db: Session = Depends(get_db)):
             last = last.replace(tzinfo=timezone.utc)
         if last is None or now - last >= timedelta(minutes=10):
             session.last_owner_notified_at = now
-            notify_owner("New visitor message in your profile agent chat",
-                         f"Session #{session.id} ({lang}): {text[:500]}\n"
-                         "Open the admin dashboard to reply.")
+            enqueue_owner(db, "New visitor message in your profile agent chat",
+                          f"Session #{session.id} ({lang}): {text[:500]}\n"
+                          "Open the admin dashboard to reply.")
         if not session.owner_ack_sent:
             session.owner_ack_sent = True
             reply = ("وصلت رسالتك لإيبان مباشرة، وهو بيرد عليك هنا." if lang == "ar"
@@ -168,10 +254,10 @@ def send_message(payload: MessageInput, db: Session = Depends(get_db)):
             db.flush()
             lead_created = True
             state = {"lead_id": lead.id}
-            notify_owner(f"New classified portfolio lead #{lead.id} ({cls['priority']})",
-                         f"{lead.summary}\n\nPriority: {cls['priority']} · Fit: {cls['fit']} · "
-                         f"Seriousness: {cls['seriousness']}\nReview in the admin dashboard. "
-                         "No price, date, or acceptance was promised.")
+            enqueue_owner(db, f"New classified portfolio lead #{lead.id} ({cls['priority']})",
+                          f"{lead.summary}\n\nPriority: {cls['priority']} · Fit: {cls['fit']} · "
+                          f"Seriousness: {cls['seriousness']}\nReview in the admin dashboard. "
+                          "No price, date, or acceptance was promised.")
             reply = ("تم، وصل طلبك لإيبان مصنّفاً وجاهزاً للمراجعة، وهو بيرد عليك بنفسه بالقرار النهائي."
                      if lang == "ar" else
                      "Done — your request reached Eban classified and ready for review. He will reply himself with the final decision.")
@@ -189,11 +275,11 @@ def send_message(payload: MessageInput, db: Session = Depends(get_db)):
             reply = ("تمام، ما أرسلت شي. بقدر أساعدك بشي تاني أو نبدأ من جديد."
                      if lang == "ar" else "Okay, nothing was sent. I can help with something else or start again.")
         elif svc.is_question(text):
-            answer = agent_brain.answer(db, text, lang, []) or svc.knowledge_answer(db, text, lang) or (
-                "ما عندي جواب منشور عن هاد السؤال، وما بدي أخترع." if lang == "ar"
-                else "I don't have a published answer for that and won't invent one.")
+            prepared = agent_brain.prepare_answer(db, text, lang, [])
+            if not prepared.get("fallback"):
+                prepared["fallback"] = svc.knowledge_answer(db, text, lang)
             state = {"intake": intake, "intake_field": field}
-            reply = answer + "\n\n" + svc.QUESTIONS[lang][field]
+            prepared_suffix = "\n\n" + svc.QUESTIONS[lang][field]
         elif field == "contact" and not svc.valid_contact(text):
             state = {"intake": intake, "intake_field": field}
             reply = ("وسيلة التواصل مش صحيحة. اكتب إيميل صحيح أو رقم هاتف/واتساب صحيح."
@@ -212,9 +298,9 @@ def send_message(payload: MessageInput, db: Session = Depends(get_db)):
         if session.notified_at is None:
             session.notified_at = datetime.now(timezone.utc)
             session.last_owner_notified_at = session.notified_at
-            notify_owner("A serious visitor started talking to your profile agent",
-                         f"Language: {lang}\nFirst message: {text[:500]}\n"
-                         "Open the admin dashboard to take over, or the agent will record and classify the request.")
+            _enqueue_new_visitor(db, "A serious visitor started talking to your profile agent",
+                                 f"Language: {lang}\nFirst message: {text[:500]}\n"
+                                 "Open the admin dashboard to take over, or the agent will record and classify the request.")
         intake.setdefault("initial_message", text[:500])
         first = svc.next_intake_field(intake)
         state = {"intake": intake, "intake_field": first}
@@ -225,12 +311,31 @@ def send_message(payload: MessageInput, db: Session = Depends(get_db)):
                                                        AgentMessage.id != visitor_msg.id)
                         .order_by(AgentMessage.id.desc()).limit(10).all())
         history = [{"role": r.role, "content": r.content} for r in reversed(history_rows)]
-        reply = agent_brain.answer(db, text, lang, history) or svc.knowledge_answer(db, text, lang) or (
-            "ما عندي جواب منشور عن هاد السؤال، وما بدي أخترع. بقدر أستلم طلبك أو سؤالك وأوصله لإيبان — اكتب «بدي أطلب مشروع»."
-            if lang == "ar" else
-            "I don't have a published answer for that and won't invent one. I can record your request for Eban — write 'I want to request a project'.")
+        prepared = agent_brain.prepare_answer(db, text, lang, history)
+        if not prepared.get("fallback"):
+            prepared["fallback"] = svc.knowledge_answer(db, text, lang)
         if count + 1 >= svc.FOCUS_STEER_AFTER:
-            reply += svc.FOCUS_STEER[lang]
+            prepared_suffix = svc.FOCUS_STEER[lang]
+
+    if prepared is not None:
+        # Persist the visitor message, notifications and rate hits, reserve
+        # against the daily provider cap, then end the DB transaction before
+        # any provider call. The deterministic fallback covers cap/timeout.
+        session.state = state
+        db.commit()
+        allow_provider = _reserve_llm_call(db)
+        db.rollback()
+        answer = agent_brain.complete_prepared(prepared, lang, allow_provider=allow_provider)
+        if not answer:
+            answer = ("ما عندي جواب منشور عن هاد السؤال، وما بدي أخترع. بقدر أستلم طلبك أو سؤالك وأوصله لإيبان — اكتب «بدي أطلب مشروع»."
+                      if lang == "ar" else
+                      "I don't have a published answer for that and won't invent one. I can record your request for Eban — write 'I want to request a project'.")
+            if prepared_suffix.startswith("\n\n"):
+                answer = ("ما عندي جواب منشور عن هاد السؤال، وما بدي أخترع." if lang == "ar"
+                          else "I don't have a published answer for that and won't invent one.")
+        reply = answer + prepared_suffix
+        session = db.get(AgentSession, session_id)
+        visitor_msg = db.get(AgentMessage, visitor_message_id)
 
     session.state = state
     reply_msg = _add(db, session, "agent", reply) if reply else None
@@ -238,6 +343,8 @@ def send_message(payload: MessageInput, db: Session = Depends(get_db)):
     result = {"reply": reply, "language": lang, "lead_created": lead_created, "mode": session.mode,
               "visitor_message_id": visitor_msg.id,
               "reply_message_id": reply_msg.id if reply_msg else None}
+    if payload.client_message_id:
+        visitor_msg.response_payload = result
     db.commit()
     return result
 

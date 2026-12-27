@@ -35,6 +35,8 @@ class Settings(BaseSettings):
     smtp_from: str | None = None
     smtp_use_tls: bool = True
     notify_email_to: str | None = None
+    notification_outbox_poll_seconds: int = 5
+    notification_outbox_max_attempts: int = 5
     # Profile agent: on by default, deterministic answers from published
     # content; no paid provider or secret required. Owner can disable.
     agent_enabled: bool = True
@@ -42,6 +44,12 @@ class Settings(BaseSettings):
     agent_retention_days: int = 365
     agent_knowledge_path: str = "agent_knowledge/persona.json"
     agent_retrieval_limit: int = 6
+    agent_message_ip_limit: int = 60
+    agent_message_ip_window_seconds: int = 3600
+    agent_message_session_limit: int = 20
+    agent_message_session_window_seconds: int = 60
+    agent_new_visitor_email_limit: int = 10
+    agent_new_visitor_email_window_seconds: int = 3600
     # Comma-separated confidential topics, supplied only via environment.
     agent_forbidden_topics: str = ""
     # Optional OpenAI-compatible LLM. Off by default; enabling it is an
@@ -52,7 +60,8 @@ class Settings(BaseSettings):
     agent_llm_model: str | None = None
     agent_llm_temperature: float = 0.4
     agent_llm_max_tokens: int = 600
-    agent_llm_timeout_seconds: int = 30
+    agent_llm_timeout_seconds: int = 8
+    agent_llm_daily_call_cap: int = 200
 
     @field_validator(
         "admin_email", "admin_password", "smtp_host", "smtp_username",
@@ -104,9 +113,22 @@ class Settings(BaseSettings):
             raise ValueError("AGENT_LLM_TEMPERATURE must be between 0 and 1")
         return value
 
+    @field_validator("agent_llm_timeout_seconds")
+    @classmethod
+    def validate_agent_llm_timeout(cls, value: int) -> int:
+        # The browser client times out at 15s; the provider must finish first
+        # so the deterministic fallback can still be returned in time.
+        if not 1 <= value <= 12:
+            raise ValueError("AGENT_LLM_TIMEOUT_SECONDS must be between 1 and 12")
+        return value
+
     @field_validator("max_upload_size_mb", "contact_retention_days", "activity_retention_days", "smtp_port",
                      "agent_max_messages_per_session", "agent_retention_days", "agent_retrieval_limit",
-                     "agent_llm_max_tokens", "agent_llm_timeout_seconds")
+                     "agent_llm_max_tokens", "agent_llm_timeout_seconds", "agent_llm_daily_call_cap",
+                     "notification_outbox_poll_seconds", "notification_outbox_max_attempts",
+                     "agent_message_ip_limit", "agent_message_ip_window_seconds",
+                     "agent_message_session_limit", "agent_message_session_window_seconds",
+                     "agent_new_visitor_email_limit", "agent_new_visitor_email_window_seconds")
     @classmethod
     def validate_positive(cls, value: int) -> int:
         if value <= 0:
