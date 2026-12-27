@@ -448,7 +448,55 @@ def _finalize(db, session, visitor_msg, reply, lang, state,
     return result
 
 
-def _complete_prepared(db, session, visitor_msg, outcome, lang):
+def _apply_tool_effects(db, session, outcome, lang, notify_owner) -> None:
+    """Apply bounded provider-tool effects in code.
+
+    update_lead_draft only fills the draft: the next intake question or
+    the confirmation summary is appended here, and a lead is created
+    only by the explicit confirmation handler. request_handoff only
+    notifies the owner (throttled); it never changes session mode.
+    """
+    context = (outcome.prepared or {}).get("tool_context")
+    effects = list(getattr(context, "effects", []) or [])
+    if not effects:
+        return
+    state = dict(outcome.state or {})
+    draft = dict(getattr(context, "draft", {}) or {})
+    if draft:
+        intake = dict(state.get("intake") or {})
+        intake.update({k: str(v)[:1000] for k, v in draft.items()})
+        next_field = svc.next_intake_field(intake)
+        if next_field:
+            state = {"intake": intake, "intake_field": next_field}
+            outcome.prepared_suffix = "\n\n" + svc.QUESTIONS[lang][next_field]
+        else:
+            state = {"intake": intake, "awaiting_confirmation": True}
+            outcome.prepared_suffix = "\n\n" + svc.summary_text(intake, lang)
+    if any(e.get("type") == "request_handoff" for e in effects):
+        now = datetime.now(timezone.utc)
+        last_raw = state.get("last_handoff_notified_at")
+        last = None
+        if isinstance(last_raw, str):
+            try:
+                last = datetime.fromisoformat(last_raw)
+            except ValueError:
+                last = None
+        if last is not None and last.tzinfo is None:
+            last = last.replace(tzinfo=timezone.utc)
+        if last is None or now - last >= timedelta(minutes=10):
+            reason = next(e.get("reason") for e in effects
+                          if e.get("type") == "request_handoff")
+            notify_owner(
+                db,
+                "Visitor requested handoff in your profile agent chat",
+                f"Session #{session.id} ({lang}), reason: {reason}. "
+                "Open the admin dashboard to take over; the agent has not "
+                "submitted anything or changed the session mode.")
+            state["last_handoff_notified_at"] = now.isoformat()
+    outcome.state = state
+
+
+def _complete_prepared(db, session, visitor_msg, outcome, lang, notify_owner=enqueue_owner):
     """End the DB transaction before any provider call, then reload rows."""
     session_id, visitor_message_id = session.id, visitor_msg.id
     session.state = outcome.state
@@ -470,14 +518,16 @@ def _complete_prepared(db, session, visitor_msg, outcome, lang):
             reserve_provider_call=lambda: _reserve_llm_call(db))
     except Exception:
         answer = None
-    if not answer:
-        outcome.reply = _fallback_answer(outcome.prepared, outcome.prepared_suffix, lang)
-    else:
-        outcome.reply = answer + outcome.prepared_suffix
     session = db.get(AgentSession, session_id)
     visitor_msg = db.get(AgentMessage, visitor_message_id)
     if session is not None:
         db.refresh(session)
+        _apply_tool_effects(db, session, outcome, lang, notify_owner)
+    if not answer:
+        outcome.reply = _fallback_answer(outcome.prepared, outcome.prepared_suffix, lang)
+    else:
+        outcome.reply = answer + outcome.prepared_suffix
+    if session is not None:
         if session.mode != "agent":
             # Owner took over (or closed) during the provider call:
             # the agent reply must not be added.
@@ -523,7 +573,7 @@ def send_message(db: Session, command: MessageCommand, ip: str, *,
     try:
         outcome = _route_turn(turn)
         if outcome.prepared is not None:
-            session, visitor_msg = _complete_prepared(db, session, visitor_msg, outcome, lang)
+            session, visitor_msg = _complete_prepared(db, session, visitor_msg, outcome, lang, notify_owner)
         return _finalize(db, session, visitor_msg, outcome.reply, lang,
                          outcome.state, lead_created=outcome.lead_created,
                          client_message_id=command.client_message_id,
