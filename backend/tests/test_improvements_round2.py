@@ -98,3 +98,23 @@ def test_image_variants_srcset(client):
     assert project.status_code == 201
     item = client.get("/api/v1/public/projects").json()["items"][0]
     assert "480w" in item["cover_media_srcset"] and "1200w" in item["cover_media_srcset"]
+
+
+def test_smtp_notification_disabled_by_default(monkeypatch):
+    from app.core.config import settings
+    from app.services.notifications import notify_new_contact_message
+    monkeypatch.setattr(settings, "smtp_host", None)
+    monkeypatch.setattr(settings, "notify_email_to", None)
+    assert notify_new_contact_message("Visitor", "v@example.com", "Hi", "Hello") is False
+
+
+def test_smtp_notification_failure_never_raises(monkeypatch):
+    from app.core.config import settings
+    from app.services import notifications
+    monkeypatch.setattr(settings, "smtp_host", "smtp.invalid.example")
+    monkeypatch.setattr(settings, "notify_email_to", "owner@example.com")
+    def boom(*args, **kwargs):
+        raise OSError("unreachable")
+    monkeypatch.setattr(notifications.smtplib, "SMTP", boom)
+    assert notifications.notify_new_contact_message(
+        "Visitor", "v@example.com", "Hi", "Hello") is False
