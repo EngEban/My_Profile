@@ -15,8 +15,12 @@ router = APIRouter(prefix="/admin/media", tags=["Media Library"], dependencies=[
 MAX_IMAGE_PIXELS = 40_000_000
 MAX_IMAGE_DIMENSION = 8000
 
-def _sanitize_image(content: bytes, ext: str) -> bytes:
-    """Decode, bound dimensions, strip EXIF/metadata and re-encode images."""
+VARIANT_WIDTHS = (480, 960, 1440)
+
+
+def _sanitize_image(content: bytes, ext: str):
+    """Decode, bound dimensions, strip EXIF/metadata, re-encode, and build
+    responsive WebP variants. Returns (bytes, width, height, [(width, bytes)])."""
     try:
         from PIL import Image, ImageOps
     except ImportError as exc:  # pragma: no cover
@@ -29,6 +33,16 @@ def _sanitize_image(content: bytes, ext: str) -> bytes:
                 raise HTTPException(status_code=413, detail="Image dimensions are too large")
             frames = getattr(image, "n_frames", 1)
             image = ImageOps.exif_transpose(image)
+            width, height = image.width, image.height
+            variants = []
+            if ext != ".gif":
+                for target in VARIANT_WIDTHS:
+                    if target < width:
+                        resized = image.copy()
+                        resized.thumbnail((target, target * 4), Image.LANCZOS)
+                        vout = BytesIO()
+                        resized.convert("RGB").save(vout, format="WEBP", quality=82)
+                        variants.append((resized.width, vout.getvalue()))
             out = BytesIO()
             if ext in {".jpg", ".jpeg"}:
                 image.convert("RGB").save(out, format="JPEG", quality=88, optimize=True)
@@ -40,7 +54,7 @@ def _sanitize_image(content: bytes, ext: str) -> bytes:
                 image.save(out, format="GIF", save_all=frames > 1)
             else:  # pragma: no cover
                 raise HTTPException(status_code=415, detail="Unsupported image type")
-            return out.getvalue()
+            return out.getvalue(), width, height, variants
     except HTTPException:
         raise
     except Exception as exc:
@@ -74,14 +88,25 @@ async def upload_media(file: UploadFile = File(...), db: Session = Depends(get_d
     }
     if not signatures.get(ext, False):
         raise HTTPException(status_code=415, detail="The file contents do not match the selected file type")
+    width = height = None
+    variant_files = []
     if ext != ".pdf":
-        content = _sanitize_image(content, ext)
+        content, width, height, variants = _sanitize_image(content, ext)
+        stem = stored.rsplit(".", 1)[0]
+        for variant_width, variant_bytes in variants:
+            variant_name = f"{stem}-{variant_width}.webp"
+            variant_files.append({"url": f"/uploads/{variant_name}", "width": variant_width,
+                                  "_bytes": variant_bytes, "_name": variant_name})
     target = settings.upload_path / stored
     try:
         target.write_bytes(content)
+        for variant in variant_files:
+            (settings.upload_path / variant["_name"]).write_bytes(variant["_bytes"])
     except OSError as exc:
         raise HTTPException(status_code=500, detail="Could not store the uploaded file") from exc
-    media = MediaAsset(filename=original[:255], stored_name=stored, url=f"/uploads/{stored}", mime_type=mime, size_bytes=len(content))
+    media = MediaAsset(filename=original[:255], stored_name=stored, url=f"/uploads/{stored}", mime_type=mime,
+                       size_bytes=len(content), width=width, height=height,
+                       variants=[{"url": v["url"], "width": v["width"]} for v in variant_files])
     db.add(media)
     log_activity(db, "uploaded", "media", None, f"Uploaded media: {original}")
     db.commit()
@@ -119,10 +144,13 @@ def delete_media(media_id: int, db: Session = Depends(get_db)):
     if any(references):
         raise HTTPException(status_code=409, detail="This file is being used by published or saved content. Remove its references first.")
     path = settings.upload_path / media.stored_name
+    variant_paths = [settings.upload_path / Path(v["url"]).name
+                     for v in (media.variants or []) if isinstance(v, dict) and v.get("url")]
     db.delete(media)
     db.commit()
-    try:
-        path.unlink(missing_ok=True)
-    except OSError:
-        pass  # Orphan file is safer than a dangling DB reference.
+    for candidate in [path, *variant_paths]:
+        try:
+            candidate.unlink(missing_ok=True)
+        except OSError:
+            pass  # Orphan file is safer than a dangling DB reference.
     return {"message": "Media file deleted"}

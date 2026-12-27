@@ -26,6 +26,15 @@ class Settings(BaseSettings):
     trusted_proxy_ips: str = "127.0.0.1,::1"
     contact_retention_days: int = 365
     activity_retention_days: int = 365
+    # Optional contact-message email notification (SMTP). Disabled unless
+    # SMTP_HOST and NOTIFY_EMAIL_TO are set by the operator; no defaults send mail.
+    smtp_host: str | None = None
+    smtp_port: int = 587
+    smtp_username: str | None = None
+    smtp_password: str | None = None
+    smtp_from: str | None = None
+    smtp_use_tls: bool = True
+    notify_email_to: str | None = None
 
     @field_validator("environment")
     @classmethod
@@ -50,7 +59,7 @@ class Settings(BaseSettings):
             raise ValueError("ACCESS_TOKEN_EXPIRE_MINUTES must be between 5 and 720")
         return value
 
-    @field_validator("max_upload_size_mb", "contact_retention_days", "activity_retention_days")
+    @field_validator("max_upload_size_mb", "contact_retention_days", "activity_retention_days", "smtp_port")
     @classmethod
     def validate_positive(cls, value: int) -> int:
         if value <= 0:

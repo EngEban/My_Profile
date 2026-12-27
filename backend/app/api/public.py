@@ -22,6 +22,8 @@ def published_list(
     page_size: int = 12,
 ):
     query = db.query(model)
+    if hasattr(model, "deleted_at"):
+        query = query.filter(model.deleted_at.is_(None))
     if hasattr(model, "status"):
         query = query.filter(model.status == "published")
     if hasattr(model, "is_visible"):
@@ -63,6 +65,8 @@ def published_list(
 
 def published_detail(db: Session, model, slug: str):
     query = db.query(model).filter(model.slug == slug)
+    if hasattr(model, "deleted_at"):
+        query = query.filter(model.deleted_at.is_(None))
     if hasattr(model, "status"):
         query = query.filter(model.status == "published")
     row = query.first()
@@ -122,7 +126,8 @@ def certifications(page: int = Query(1, ge=1, le=1000), page_size: int = Query(5
 @router.get("/pages/navigation")
 def page_navigation(db: Session = Depends(get_db)):
     rows = db.query(CustomPage).filter(
-        CustomPage.status == "published", CustomPage.show_in_navigation.is_(True)
+        CustomPage.status == "published", CustomPage.show_in_navigation.is_(True),
+        CustomPage.deleted_at.is_(None)
     ).order_by(CustomPage.navigation_order.asc(), CustomPage.title.asc()).all()
     return {"items": serialize_public_many(rows, db, detail=False), "total": len(rows)}
 
@@ -153,4 +158,6 @@ def contact(payload: ContactInput, request: Request, db: Session = Depends(get_d
     )
     db.add(message)
     db.commit()
+    from app.services.notifications import notify_new_contact_message
+    notify_new_contact_message(message.name, message.email, message.subject, message.message)
     return {"message": "Your message has been received"}

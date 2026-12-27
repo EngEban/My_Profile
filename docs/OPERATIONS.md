@@ -27,3 +27,31 @@
 - Frontend: `npm ci` from `package-lock.json`. Backend production image installs
   `requirements.lock.txt`; dev/test tools live in `requirements-dev.txt`.
 - Update locks deliberately, run CI, and review `npm audit` output.
+
+## MFA, email notifications, revisions
+- Admin MFA (TOTP): `POST /api/v1/auth/mfa/setup` then `/mfa/enable` with a code
+  from an authenticator app; login then requires `totp_code`. The secret is stored
+  encrypted with a key derived from `SECRET_KEY`, so rotating `SECRET_KEY`
+  requires re-enrolling MFA. Disable via `/mfa/disable` (password + code).
+- Contact email notification: set `SMTP_HOST` and `NOTIFY_EMAIL_TO` (plus
+  username/password/from/TLS as your provider requires). Disabled by default;
+  failures are logged and never block message intake.
+- Content deletes are soft deletes with revision snapshots:
+  `POST /admin/{resource}/{id}/restore`, `GET /admin/revisions?entity_type=&entity_id=`,
+  `POST /admin/revisions/{id}/restore`.
+
+## Scheduled external backup
+1. Install `rclone` and configure a remote (`rclone config`) — credentials live
+   in rclone's config on the server, never in this repository.
+2. Create `/etc/portfolio-backup.env` with `BACKUP_RCLONE_REMOTE=<remote>:<path>`
+   and preferably `BACKUP_PASSPHRASE=...` (stored separately from the backups).
+3. Install `scripts/systemd/portfolio-backup.{service,timer}` (adjust paths),
+   then `systemctl enable --now portfolio-backup.timer`.
+   Cron alternative: `15 3 * * * BACKUP_RCLONE_REMOTE=... sh /opt/my-profile/scripts/backup-external.sh`
+4. Test a restore from the external copy on a disposable stack regularly.
+
+## Prerender and checks
+- `PRERENDER_API_URL=http://localhost:8000/api/v1 npm run prerender` also
+  prerenders published detail pages (title/description/OG/JSON-LD/noscript).
+- `npm run test:a11y` (static accessibility checks) and
+  `E2E_BASE_URL=http://localhost:8080 npm run test:e2e` (route/API smoke).

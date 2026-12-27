@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import { api } from '../api/client'
 
 type Admin = { id: number; email: string }
-type AuthContextType = { admin: Admin | null; loading: boolean; login: (email: string, password: string) => Promise<void>; logout: () => Promise<void> }
+type AuthContextType = { admin: Admin | null; loading: boolean; login: (email: string, password: string, totpCode?: string) => Promise<void>; logout: () => Promise<void> }
 const AuthContext = createContext<AuthContextType | undefined>(undefined)
 const FLAG = 'portfolio-admin-session'
 
@@ -24,7 +24,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
   const value = useMemo<AuthContextType>(() => ({
     admin, loading,
-    login: async (email, password) => { const { data } = await api.post('/auth/login', { email, password }); localStorage.setItem(FLAG, '1'); setAdmin(data.admin) },
+    login: async (email, password, totpCode) => { const { data } = await api.post('/auth/login', { email, password, totp_code: totpCode || undefined }); localStorage.setItem(FLAG, '1'); setAdmin(data.admin) },
     logout: async () => { try { await api.post('/auth/logout') } finally { localStorage.removeItem(FLAG); setAdmin(null) } },
   }), [admin, loading])
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

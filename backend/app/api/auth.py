@@ -16,6 +16,7 @@ router = APIRouter(prefix="/auth", tags=["Authentication"])
 
 class LoginInput(BaseModel):
     email: EmailStr
+    totp_code: str | None = Field(default=None, max_length=12)
     password: str = Field(min_length=1, max_length=256)
 
 
@@ -44,6 +45,16 @@ def login(payload: LoginInput, request: Request, response: Response, db: Session
         record_rate_limit_hit(db, "admin_login", ip_hash, window_seconds=900)
         record_rate_limit_hit(db, "admin_login_email", email_hash, window_seconds=900)
         raise HTTPException(status_code=401, detail="Email or password is incorrect")
+    if admin.mfa_enabled:
+        from app.core.mfa import decrypt_secret, verify_totp
+        try:
+            secret = decrypt_secret(admin.mfa_secret_encrypted or "")
+        except Exception:
+            raise HTTPException(status_code=401, detail="MFA is misconfigured; re-enroll MFA")
+        if not payload.totp_code or not verify_totp(secret, payload.totp_code):
+            record_rate_limit_hit(db, "admin_login", ip_hash, window_seconds=900)
+            record_rate_limit_hit(db, "admin_login_email", email_hash, window_seconds=900)
+            raise HTTPException(status_code=401, detail="A valid authenticator code is required")
     reset_rate_limit(db, "admin_login", ip_hash)
     reset_rate_limit(db, "admin_login_email", email_hash)
     admin.last_login_at = datetime.now(timezone.utc)
@@ -79,7 +90,8 @@ def logout(request: Request, response: Response, db: Session = Depends(get_db)):
 
 @router.get("/me")
 def me(admin: AdminUser = Depends(get_current_admin)):
-    return {"id": admin.id, "email": admin.email, "last_login_at": admin.last_login_at}
+    return {"id": admin.id, "email": admin.email, "last_login_at": admin.last_login_at,
+            "mfa_enabled": bool(admin.mfa_enabled)}
 
 
 @router.post("/change-password")
@@ -94,3 +106,64 @@ def change_password(payload: PasswordChangeInput, request: Request, db: Session 
     admin.token_version += 1
     db.commit()
     return {"message": "Password updated. Sign in again to continue."}
+
+
+class MfaCodeInput(BaseModel):
+    code: str = Field(min_length=6, max_length=12)
+
+
+class MfaDisableInput(BaseModel):
+    password: str = Field(min_length=1, max_length=200)
+    code: str = Field(min_length=6, max_length=12)
+
+
+@router.post("/mfa/setup")
+def mfa_setup(db: Session = Depends(get_db), admin: AdminUser = Depends(get_current_admin)):
+    """Generate a pending TOTP secret; MFA activates only after /mfa/enable verifies a code."""
+    from app.core.mfa import encrypt_secret, generate_secret, provisioning_uri
+    if admin.mfa_enabled:
+        raise HTTPException(status_code=409, detail="MFA is already enabled; disable it first")
+    secret = generate_secret()
+    admin.mfa_secret_encrypted = encrypt_secret(secret)
+    db.commit()
+    return {"secret": secret, "provisioning_uri": provisioning_uri(secret, admin.email),
+            "message": "Add this secret to your authenticator app, then confirm with a code."}
+
+
+@router.post("/mfa/enable")
+def mfa_enable(payload: MfaCodeInput, db: Session = Depends(get_db),
+               admin: AdminUser = Depends(get_current_admin)):
+    from app.core.mfa import decrypt_secret, verify_totp
+    if not admin.mfa_secret_encrypted:
+        raise HTTPException(status_code=409, detail="Run MFA setup first")
+    try:
+        secret = decrypt_secret(admin.mfa_secret_encrypted)
+    except Exception:
+        raise HTTPException(status_code=409, detail="Stored MFA secret is unreadable; run setup again")
+    if not verify_totp(secret, payload.code):
+        raise HTTPException(status_code=400, detail="Authenticator code is incorrect")
+    admin.mfa_enabled = True
+    admin.token_version += 1
+    db.commit()
+    return {"message": "MFA enabled. Sign in again with your authenticator code."}
+
+
+@router.post("/mfa/disable")
+def mfa_disable(payload: MfaDisableInput, db: Session = Depends(get_db),
+                admin: AdminUser = Depends(get_current_admin)):
+    from app.core.mfa import decrypt_secret, verify_totp
+    if not admin.mfa_enabled:
+        raise HTTPException(status_code=409, detail="MFA is not enabled")
+    if not verify_password(payload.password, admin.password_hash):
+        raise HTTPException(status_code=400, detail="Password is incorrect")
+    try:
+        secret = decrypt_secret(admin.mfa_secret_encrypted or "")
+    except Exception:
+        secret = ""
+    if not verify_totp(secret, payload.code):
+        raise HTTPException(status_code=400, detail="Authenticator code is incorrect")
+    admin.mfa_enabled = False
+    admin.mfa_secret_encrypted = None
+    admin.token_version += 1
+    db.commit()
+    return {"message": "MFA disabled. Sign in again to continue."}

@@ -395,3 +395,54 @@ def activity(page: int = Query(1, ge=1, le=1000), page_size: int = Query(30, ge=
     total = query.count()
     items = query.offset((page - 1) * page_size).limit(page_size).all()
     return {"items": [serialize(item, db, False) for item in items], "total": total, "page": page, "page_size": page_size}
+
+
+# --- Soft-delete restore + revision history (generic over CMS resources) ---
+from app.models import ContentRevision as _ContentRevision
+from app.services.content import restore_record as _restore_record, restore_revision as _restore_revision
+
+_RESOURCE_MODELS = {
+    "projects": (Project, "project"), "research": (ResearchItem, "research"),
+    "articles": (Article, "article"), "skills": (Skill, "skill"),
+    "experiences": (Experience, "experience"), "education": (Education, "education"),
+    "certifications": (Certification, "certification"), "pages": (CustomPage, "page"),
+    "messages": (ContactMessage, "message"),
+}
+_ENTITY_MODELS = {name: model for model, name in _RESOURCE_MODELS.values()}
+
+
+@router.post("/{resource}/{record_id}/restore")
+def restore_deleted(resource: str, record_id: int, db: Session = Depends(get_db)):
+    if resource == "revisions":  # generic route would otherwise shadow revision restore
+        return restore_from_revision(record_id, db)
+    entry = _RESOURCE_MODELS.get(resource)
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Unknown resource")
+    model, name = entry
+    return serialize(_restore_record(db, model, record_id, name), db)
+
+
+@router.get("/revisions")
+def list_revisions(entity_type: str = Query(..., max_length=80),
+                   entity_id: int = Query(..., ge=1),
+                   page: int = Query(1, ge=1, le=1000), page_size: int = Query(30, ge=1, le=100),
+                   db: Session = Depends(get_db)):
+    query = db.query(_ContentRevision).filter(
+        _ContentRevision.entity_type == entity_type,
+        _ContentRevision.entity_id == entity_id,
+    ).order_by(_ContentRevision.created_at.desc(), _ContentRevision.id.desc())
+    total = query.count()
+    rows = query.offset((page - 1) * page_size).limit(page_size).all()
+    return {"items": [{"id": r.id, "entity_type": r.entity_type, "entity_id": r.entity_id,
+                       "action": r.action, "created_at": r.created_at.isoformat() if r.created_at else None,
+                       "snapshot": r.snapshot} for r in rows],
+            "total": total, "page": page, "page_size": page_size}
+
+
+@router.post("/revisions/{revision_id}/restore")
+def restore_from_revision(revision_id: int, db: Session = Depends(get_db)):
+    revision = db.get(_ContentRevision, revision_id)
+    if revision is None or revision.entity_type not in _ENTITY_MODELS:
+        raise HTTPException(status_code=404, detail="Revision not found")
+    model = _ENTITY_MODELS[revision.entity_type]
+    return serialize(_restore_revision(db, model, revision, revision.entity_type), db)
