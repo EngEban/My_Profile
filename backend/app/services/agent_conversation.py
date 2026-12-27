@@ -309,6 +309,13 @@ def _handle_confirmation(turn: _Turn) -> ConversationOutcome:
             state={"lead_id": lead.id}, lead_created=True)
     if svc.confirmation(turn.text) == "no" or svc.is_cancel(turn.text):
         return _cancel_outcome(turn.lang)
+    if svc.asks_commitment(turn.text):
+        # Fixed commitment reply in code; the model is never called
+        # for a price/deadline/acceptance question.
+        state = {"intake": turn.intake, "awaiting_confirmation": True}
+        return ConversationOutcome(
+            reply=svc.commitment_reply(turn.lang) + "\n\n"
+            + svc.summary_text(turn.intake, turn.lang), state=state)
     if svc.is_question(turn.text):
         prepared = agent_brain.prepare_answer(turn.db, turn.text, turn.lang, [])
         if not prepared.get("fallback"):
@@ -331,6 +338,12 @@ def _handle_intake_field(turn: _Turn) -> ConversationOutcome:
     # question signal interrupts intake, and never more than twice for
     # the same field: on the third non-answer the text is stored and
     # the eventual lead is marked partial instead of trapping the visitor.
+    if svc.asks_commitment(turn.text):
+        return ConversationOutcome(
+            reply=svc.commitment_reply(turn.lang) + "\n\n"
+            + svc.QUESTIONS[turn.lang][field_name],
+            state={"intake": turn.intake, "intake_field": field_name,
+                   "intake_attempts": dict(turn.state.get("intake_attempts") or {})})
     if svc.is_question(turn.text):
         if _field_attempts(turn, field_name) >= 2:
             return _store_intake_field(turn, field_name, turn.text, partial=True)

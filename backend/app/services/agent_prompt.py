@@ -72,19 +72,42 @@ def sanitize_reply(reply: str, lang: str, approved_texts=()) -> str | None:
             checked = checked.replace(approved.strip(), " ")
     checked = _western_digits(checked)
     num = r"\d[\d,]*(?:\.\d+)?"
+    # Amounts and durations written as words, English and Arabic
+    # (formal and Levantine). A bare number word is not enough: it must
+    # sit next to a currency, a price word, a percent, or a delivery
+    # duration, so "three years of experience" stays legitimate.
+    en_word = (r"(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|"
+               r"twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|"
+               r"nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|"
+               r"ninety|hundred|thousand|million)")
+    en_amount = en_word + r"(?:[-\s]+(?:and\s+)?" + en_word + r"){0,3}"
+    ar_word = (r"(?:واحد|واحدة|اثنين|اثنان|تنين|ثلاثة|ثلاث|أربعة|اربع|أربع|"
+               r"خمسة|خمس|ستة|ست|سبعة|سبع|ثمانية|ثماني|تسعة|تسع|عشرة|عشر|"
+               r"عشرين|ثلاثين|أربعين|اربعين|خمسين|ستين|سبعين|ثمانين|تسعين|"
+               r"مية|ميه|مائة|مئة|ميتين|مئتين|ثلاثمية|أربعمية|خمسمية|خمسمائة|"
+               r"ستمية|سبعمية|ثمانمية|تسعمية|ألف|الف|ألفين|الفين|آلاف)")
+    ar_amount = ar_word + r"(?:\s+(?:و\s*)?" + ar_word + r"){0,3}"
+    currency = r"(usd|dollars?|euros?|shekels?|ils|دولار|يورو|شيكل|ريال|جنيه)"
     commitment_claims = (
-        r"\b(i|we|eban|he)\s+(accept|accepts|can deliver|will deliver|guarantee|guarantees)\b",
-        r"\b(price|cost|fee|quote)\b[^.\n]{0,30}\b" + num,
+        r"\b(i|we|eban|he)\s+(will\s+|can\s+)?(accept|accepts|deliver|guarantee|guarantees)\b",
+        r"\b(project|job|work)\s+(is|was)\s+accepted\b",
+        r"\b(price|cost|fee|quote)\b[^.\n]{0,30}\b(?:" + num + r"|" + en_amount + r")\b",
         r"[$€£]\s*" + num,
-        num + r"\s*(usd|dollars?|euros?|shekels?|ils|دولار|يورو|شيكل|ريال|جنيه)\b",
-        r"\b(discount|off)\b[^.\n]{0,20}" + num + r"\s*%",
-        num + r"\s*%\s*(discount|off|خصم)",
-        r"خصم[^.\n]{0,20}" + num,
-        r"\b(ready|deliver|delivery|finish|complete|done)\b[^.\n]{0,30}\b(in|within|by)\s+(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s+(days?|weeks?|months?)\b",
+        num + r"\s*" + currency + r"\b",
+        r"\b" + en_amount + r"\s+" + currency + r"\b",
+        ar_amount + r"\s+" + currency + r"\b",
+        r"\b(discount|off)\b[^.\n]{0,20}(?:" + num + r"\s*%|" + en_amount + r"\s+(?:percent|%))",
+        r"(?:" + num + r"\s*%|" + en_amount + r"\s+percent)\s*(discount|off|خصم)",
+        r"خصم[^.\n]{0,20}(?:" + num + r"|" + ar_amount + r")",
+        ar_amount + r"\s+(?:بالمية|بالمئة|بالميه)\s*(?:خصم)?",
+        r"\b(ready|deliver|delivery|finish|complete|done)\b[^.\n]{0,30}\b(in|within|by)\s+(?:\d+|" + en_amount + r")\s+(days?|weeks?|months?)\b",
         r"\b(delivery|deadline)\b[^.\n]{0,30}\b\d{4}-\d{2}-\d{2}\b",
-        r"(السعر|التكلفة|الثمن)[^.\n]{0,20}" + num,
-        r"(بخلص|بيخلص|ينتهي|التسليم|يسلم|يسلّم|أسلّم|أسلم|سأسلم|سأسلّم)[^.\n]{0,30}(خلال|في|بعد)\s*(\d+|يوم|يومين|أسبوع|اسبوع|أسبوعين|شهر|شهرين|أيام|ايام|أسابيع)",
-        r"(يقبل|تقبل|أقبل|نقبل)\s+(المشروع|الطلب|العمل)",
+        r"(السعر|التكلفة|التكلفه|الثمن|بيكلف|بكلف)[^.\n]{0,20}(?:" + num + r"|" + ar_amount + r")",
+        r"(بخلص|بيخلص|بنخلص|ينتهي|التسليم|بيجهز|بيسلّم|بيسلم|يسلم|يسلّم|أسلّم|أسلم|سأسلم|سأسلّم)"
+        r"[^.\n]{0,30}(?:خلال|في|بعد|ب)\s*(?:\d+|" + ar_amount + r")?\s*"
+        r"(?:يوم|يومين|أسبوع|اسبوع|أسبوعين|اسبوعين|شهر|شهرين|أيام|ايام|أسابيع|اسابيع|أشهر|اشهر)",
+        r"(?:بنقبل|نقبل|بيقبل|يقبل|تقبل|أقبل|رح\s+يقبل|سوف\s+يقبل|سيقبل)\s+"
+        r"(?:المشروع|مشروعك|مشروعي|الطلب|العمل|الشغل)",
         r"(أضمن|نضمن|يضمن|ضمان)\b",
         r"\bguarantee[ds]?\b",
         r"(أنا إيبان|انا ايبان|i am eban|i'm eban)\b",

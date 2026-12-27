@@ -4,9 +4,18 @@ import re
 from app.core.config import settings
 
 
+# Patterns run on normalized text (see asks_commitment): Arabic ة -> ه,
+# hamza variants folded, punctuation removed, English lowercased.
 COMMITMENT_PATTERNS = (
-    r"\b(price|cost|quote|discount|deadline|deliver(y|ed)? by|accept(ed)? (the )?(project|job))\b",
-    r"(سعر|تكلفة|خصم|موعد التسليم|تقبل المشروع|قبول المشروع)",
+    # Price / cost / discount.
+    r"\b(how much|price|cost|fee|quote|discount|charge)\b",
+    r"(سعر|تكلفه|خصم|بيكلف|بكلف|قديش|كم (هو )?(السعر|التكلفه))",
+    # Deadline / duration.
+    r"\b(how long|deadline|deliver(y|ed)? by|when (can|will|would) (you|he|eban) (deliver|finish|complete))\b",
+    r"(موعد التسليم|مده التنفيذ|كم (بياخد|ياخد|وقت)|متي (بيخلص|يخلص|بيجهز|يجهز|التسليم))",
+    # Acceptance.
+    r"\b(accept(ed|s)? (the |my |this )?(project|job|work)|take (this|the|my) (job|project|work))\b",
+    r"((بتقبل|تقبل|تقبلوا|بيقبل|يقبل|قبول) (المشروع|مشروعي|مشروعك|الطلب|الشغل)|هل (بتقبل|تقبل))",
 )
 
 
@@ -26,7 +35,14 @@ def is_forbidden(text: str) -> bool:
 
 
 def asks_commitment(text: str) -> bool:
-    return any(re.search(p, text or "", re.IGNORECASE) for p in COMMITMENT_PATTERNS)
+    """True when the visitor asks about price, deadline, or acceptance.
+
+    This is the word-list-independent defence trigger: such a turn gets
+    the fixed commitment reply in code and never reaches the model, so
+    no provider wording can promise what only Eban may decide.
+    """
+    normalized = normalize_text(text or "")
+    return any(re.search(p, normalized) for p in COMMITMENT_PATTERNS)
 
 
 def normalize_text(text: str) -> str:
