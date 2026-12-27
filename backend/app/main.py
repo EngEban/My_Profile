@@ -10,8 +10,8 @@ from sqlalchemy import inspect
 from app.core.config import settings
 from app.db.session import engine, SessionLocal, get_db
 from app import models  # noqa: F401 - register model metadata
-from app.api import auth, admin, public, media
-from app.models import AdminUser, Project, ResearchItem, Article, CustomPage, WebsiteSetting, ContactMessage, ActivityLog
+from app.api import auth, admin, public, media, agent
+from app.models import AdminUser, Project, ResearchItem, Article, CustomPage, WebsiteSetting, ContactMessage, ActivityLog, AgentSession
 from sqlalchemy.orm import Session
 from app.core.security import hash_password
 from xml.sax.saxutils import escape
@@ -43,6 +43,8 @@ async def lifespan(app: FastAPI):
                 ContactMessage.created_at < now - timedelta(days=settings.contact_retention_days)).delete(synchronize_session=False)
             db.query(ActivityLog).filter(
                 ActivityLog.created_at < now - timedelta(days=settings.activity_retention_days)).delete(synchronize_session=False)
+            db.query(AgentSession).filter(
+                AgentSession.created_at < now - timedelta(days=settings.agent_retention_days)).delete(synchronize_session=False)
             db.commit()
         finally:
             db.close()
@@ -85,7 +87,7 @@ async def security_headers_and_request_id(request: Request, call_next):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(self), geolocation=()"
     if settings.environment in {"staging", "production"}:
         response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     if request.url.path.startswith(f"{settings.api_v1_prefix}/public/") and request.method == "GET":
@@ -101,6 +103,8 @@ app.include_router(auth.router, prefix=settings.api_v1_prefix)
 app.include_router(public.router, prefix=settings.api_v1_prefix)
 app.include_router(admin.router, prefix=settings.api_v1_prefix)
 app.include_router(media.router, prefix=settings.api_v1_prefix)
+app.include_router(agent.public_router, prefix=settings.api_v1_prefix)
+app.include_router(agent.admin_router, prefix=settings.api_v1_prefix)
 settings.upload_path.mkdir(parents=True, exist_ok=True)
 app.mount("/uploads", StaticFiles(directory=str(settings.upload_path)), name="uploads")
 
