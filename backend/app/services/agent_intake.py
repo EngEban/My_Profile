@@ -113,7 +113,8 @@ def classify(data: dict) -> dict:
     complete = all(str(data.get(f) or "").strip() for f in INTAKE_FIELDS)
     contact_ok = bool(EMAIL_RE.search(str(data.get("contact") or "")) or PHONE_RE.search(str(data.get("contact") or "")))
     priority = "urgent" if urgent else ("high" if fit == "in_scope" and complete else "normal")
-    seriousness = "complete" if complete and contact_ok else "partial"
+    seriousness = ("complete" if complete and contact_ok
+                   and not data.get("_partial_fields") else "partial")
     return {"priority": priority, "fit": fit, "seriousness": seriousness}
 
 
