@@ -41,6 +41,7 @@ export default function AgentChat({ language }: { language: 'ar' | 'en' }) {
   const tokenRef = useRef('')
   const lastIdRef = useRef(0)
   const idleRef = useRef(0)
+  const modeRef = useRef('agent')
   const pendingRef = useRef<{ content: string; clientMessageId: string } | null>(null)
   const sessionMutation = useMutation({ mutationFn: async () => (await api.post<AgentSessionResponse>('/public/agent/session', { language } satisfies SessionInput)).data })
   const messageMutation = useMutation({ mutationFn: async (payload: MessageInput) => (await api.post<AgentMessageResponse>('/public/agent/message', payload, { timeout: 15000 })).data })
@@ -114,7 +115,8 @@ export default function AgentChat({ language }: { language: 'ar' | 'en' }) {
       }
       try {
         const data = await poll(token, lastIdRef.current)
-        idleRef.current = data.items.length ? 0 : Math.min(idleRef.current + 1, 7)
+        modeRef.current = data.mode
+        idleRef.current = data.items.length ? 0 : Math.min(idleRef.current + 1, modeRef.current === 'owner' ? 1 : 7)
         if (data.mode === 'closed') {
           remember('')
           lastIdRef.current = 0
@@ -127,7 +129,7 @@ export default function AgentChat({ language }: { language: 'ar' | 'en' }) {
           try { await startSession() } catch { /* surfaced on next send */ }
           return
         }
-        idleRef.current = Math.min(idleRef.current + 1, 7)
+        idleRef.current = Math.min(idleRef.current + 1, modeRef.current === 'owner' ? 1 : 7)
       }
       if (!cancelled) timer = setTimeout(tick, 4000 + idleRef.current * 4000)
     }
@@ -177,7 +179,8 @@ export default function AgentChat({ language }: { language: 'ar' | 'en' }) {
           data = await attempt(await startSession())
         } else throw e
       }
-      lastIdRef.current = Math.max(lastIdRef.current, data.visitor_message_id || 0, data.reply_message_id || 0)
+      modeRef.current = data.mode
+      lastIdRef.current = Math.max(lastIdRef.current, data.visitor_message_id || 0)
       setMessages(m => mergeMessages(
         m.filter(x => x.id || x.content !== content || x.role !== 'visitor'),
         [{ id: data.visitor_message_id, role: 'visitor', content },

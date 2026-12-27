@@ -306,6 +306,10 @@ class AgentSessionSummary(ContractModel):
 
 class AgentSessionsResponse(ContractModel):
     items: list[AgentSessionSummary]
+    total: int = 0
+    total_unread: int = 0
+    page: int = 1
+    page_size: int = 100
 
 
 class AgentTranscriptSession(ContractModel):

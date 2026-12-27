@@ -82,15 +82,18 @@ def update_lead(lead_id: int, payload: LeadStatusInput, db: Session = Depends(ge
 
 
 @admin_router.get("/sessions", response_model=AgentSessionsResponse, response_model_exclude_unset=True)
-def list_sessions(db: Session = Depends(get_db)):
-    return agent_admin.list_sessions(db)
+def list_sessions(page: int = Query(1, ge=1, le=1000),
+                  page_size: int = Query(100, ge=1, le=100),
+                  db: Session = Depends(get_db)):
+    return agent_admin.list_sessions(db, page, page_size)
 
 
 @admin_router.get("/sessions/{session_id}/messages", response_model=AgentTranscriptResponse, response_model_exclude_unset=True)
 def session_messages(session_id: int, after_id: int = 0,
                      limit: int = Query(default=100, ge=1, le=200),
+                     mark_read: bool = True,
                      db: Session = Depends(get_db)):
-    return agent_admin.session_messages(db, session_id, after_id, limit)
+    return agent_admin.session_messages(db, session_id, after_id, limit, mark_read)
 
 
 @admin_router.post("/sessions/{session_id}/takeover", response_model=AgentTransitionResponse, response_model_exclude_unset=True)

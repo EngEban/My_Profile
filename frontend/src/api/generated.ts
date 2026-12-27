@@ -25,7 +25,7 @@ export type AgentSessionResponse = { "session_token": string; "language": string
 
 export type AgentSessionSummary = { "id": number; "language": string; "mode": string; "created_at"?: string | null; "updated_at"?: string | null; "unread_count"?: number; "last_message"?: AgentMessageRecord | null; [key: string]: unknown }
 
-export type AgentSessionsResponse = { "items": Array<AgentSessionSummary>; [key: string]: unknown }
+export type AgentSessionsResponse = { "items": Array<AgentSessionSummary>; "total"?: number; "total_unread"?: number; "page"?: number; "page_size"?: number; [key: string]: unknown }
 
 export type AgentTranscriptResponse = { "session": AgentTranscriptSession; "items": Array<AgentMessageRecord>; "total": number; "has_more": boolean; "next_after_id": number; [key: string]: unknown }
 

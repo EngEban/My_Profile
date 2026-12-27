@@ -1,9 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { api } from '../api/client'
 import type { AgentLeadPageResponse, AgentLeadRecord, AgentMessageRecord, AgentSessionsResponse, AgentSessionSummary, AgentTranscriptResponse, AgentTransitionResponse } from '../api/generated'
-import { queryKeys, useApiQuery } from '../api/query'
+import { getData, queryKeys, useApiQuery } from '../api/query'
 
-type Lead = AgentLeadRecord & { session_id: number }
+type Lead = AgentLeadRecord
 type Msg = AgentMessageRecord
 type Session = AgentSessionSummary
 
@@ -14,15 +14,31 @@ export default function AgentPage() {
   const [selected, setSelected] = useState<number | null>(null)
   const [error, setError] = useState('')
   const [leadPage, setLeadPage] = useState(1)
+  const [sessionPage, setSessionPage] = useState(1)
+  const [visible, setVisible] = useState(() => document.visibilityState === 'visible')
+  const [extraTranscript, setExtraTranscript] = useState<Msg[]>([])
+  const [extraNextAfterId, setExtraNextAfterId] = useState<number | null>(null)
+  const [extraHasMore, setExtraHasMore] = useState<boolean | null>(null)
   const leadPageSize = 20
+  const sessionPageSize = 100
+  useEffect(() => {
+    const onVisibility = () => setVisible(document.visibilityState === 'visible')
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => document.removeEventListener('visibilitychange', onVisibility)
+  }, [])
 
-  const leadsQuery = useApiQuery<AgentLeadPageResponse>(queryKeys.agentLeads(leadPage), '/admin/agent/leads', { params: { page: leadPage, page_size: leadPageSize }, staleTime: 10_000, placeholderData: previous => previous })
-  const sessionsQuery = useApiQuery<AgentSessionsResponse>(queryKeys.agentSessions, '/admin/agent/sessions', { staleTime: 10_000 })
-  const transcriptQuery = useApiQuery<AgentTranscriptResponse>(queryKeys.agentTranscript(selected), selected ? `/admin/agent/sessions/${selected}/messages` : '/admin/agent/sessions/0/messages', { enabled: selected !== null, staleTime: 5_000 })
+  const leadsQuery = useApiQuery<AgentLeadPageResponse>(queryKeys.agentLeads(leadPage), '/admin/agent/leads', { params: { page: leadPage, page_size: leadPageSize }, staleTime: 10_000, placeholderData: previous => previous, refetchInterval: () => document.visibilityState === 'visible' ? 8000 : false })
+  const sessionsQuery = useApiQuery<AgentSessionsResponse>(queryKeys.agentSessions(sessionPage), '/admin/agent/sessions', { params: { page: sessionPage, page_size: sessionPageSize }, staleTime: 10_000, placeholderData: previous => previous, refetchInterval: () => document.visibilityState === 'visible' ? 8000 : false })
+  const transcriptQuery = useApiQuery<AgentTranscriptResponse>(queryKeys.agentTranscript(selected), selected ? `/admin/agent/sessions/${selected}/messages` : '/admin/agent/sessions/0/messages', { params: { limit: 100, mark_read: visible }, enabled: selected !== null && visible, staleTime: 5_000, refetchInterval: () => document.visibilityState === 'visible' ? 4000 : false })
   const leads = (leadsQuery.data?.items || []) as Lead[]
   const leadTotal = leadsQuery.data?.total || 0
   const sessions = sessionsQuery.data?.items || []
-  const transcript = transcriptQuery.data?.items || []
+  const transcriptById = new Map<number, Msg>()
+  for (const message of [...(transcriptQuery.data?.items || []), ...extraTranscript]) transcriptById.set(message.id, message)
+  const transcript = [...transcriptById.values()].sort((a, b) => a.id - b.id)
+  const sessionTotal = sessionsQuery.data?.total || 0
+  const transcriptHasMore = extraHasMore ?? transcriptQuery.data?.has_more ?? false
+  const transcriptNextAfterId = extraNextAfterId ?? transcriptQuery.data?.next_after_id ?? 0
   const load = () => Promise.all([leadsQuery.refetch(), sessionsQuery.refetch(), ...(selected !== null ? [transcriptQuery.refetch()] : [])])
   const act = async (label: string, fn: () => Promise<unknown>) => {
     setError('')
@@ -30,7 +46,15 @@ export default function AgentPage() {
     catch (e) { setError(`${label} failed: ${e instanceof Error ? e.message : 'unknown error'}`) }
   }
 
-  const openTranscript = async (sessionId: number) => { setSelected(sessionId) }
+  const openTranscript = async (sessionId: number) => {
+    setExtraTranscript([]); setExtraNextAfterId(null); setExtraHasMore(null); setSelected(sessionId)
+  }
+  const loadMoreTranscript = async () => {
+    if (selected === null || !transcriptHasMore) return
+    const data = await getData<AgentTranscriptResponse>(`/admin/agent/sessions/${selected}/messages`, { after_id: transcriptNextAfterId, limit: 100, mark_read: document.visibilityState === 'visible' })
+    setExtraTranscript(current => [...current, ...(data.items || [])])
+    setExtraNextAfterId(data.next_after_id); setExtraHasMore(data.has_more)
+  }
 
   const setStatus = (lead: Lead, status: string) =>
     act('Update lead status', () => api.patch<AgentLeadRecord>(`/admin/agent/leads/${lead.id}`, { status }))
@@ -73,8 +97,10 @@ export default function AgentPage() {
       <label>Status <select value={lead.status} onChange={e => void setStatus(lead, e.target.value)}>
         {STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
       </select></label>
-      <button type="button" onClick={() => void openTranscript(lead.session_id)}>Read conversation</button>
-      <button type="button" onClick={() => void takeover(lead.session_id)}>Take over conversation</button>
+      {lead.session_id !== null && lead.session_id !== undefined && <>
+        <button type="button" onClick={() => void openTranscript(lead.session_id as number)}>Read conversation</button>
+        <button type="button" onClick={() => void takeover(lead.session_id as number)}>Take over conversation</button>
+      </>}
     </article>)}
     <div className="table-pagination"><span>Showing {leadTotal ? (leadPage - 1) * leadPageSize + 1 : 0}–{Math.min(leadPage * leadPageSize, leadTotal)} of {leadTotal}</span><div><button disabled={leadPage <= 1} onClick={() => setLeadPage(value => value - 1)}>Previous</button><span>Page {leadPage} of {Math.max(1, Math.ceil(leadTotal / leadPageSize))}</span><button disabled={leadPage >= Math.ceil(leadTotal / leadPageSize)} onClick={() => setLeadPage(value => value + 1)}>Next</button></div></div>
     <h2>Recent sessions</h2>
@@ -94,10 +120,12 @@ export default function AgentPage() {
         <button type="button" onClick={() => void close(s.id)}>Close</button>
       </>}
     </div>)}
+    <div className="table-pagination"><span>Showing {sessionTotal ? (sessionPage - 1) * sessionPageSize + 1 : 0}–{Math.min(sessionPage * sessionPageSize, sessionTotal)} of {sessionTotal}</span><div><button disabled={sessionPage <= 1} onClick={() => setSessionPage(value => value - 1)}>Previous</button><span>Page {sessionPage} of {Math.max(1, Math.ceil(sessionTotal / sessionPageSize))}</span><button disabled={sessionPage >= Math.ceil(sessionTotal / sessionPageSize)} onClick={() => setSessionPage(value => value + 1)}>Next</button></div></div>
     {selected !== null && <section aria-label={`Conversation ${selected}`}>
       <h2>Conversation #{selected}</h2>
       {transcript.length === 0 && <p className="muted">No messages.</p>}
       {transcript.map(m => <p key={m.id}><strong>{m.role}:</strong> {m.content}</p>)}
+      {transcriptHasMore && <button type="button" onClick={() => void loadMoreTranscript()}>Load more messages</button>}
     </section>}
   </div>
 }

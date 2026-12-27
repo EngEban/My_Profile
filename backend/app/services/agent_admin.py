@@ -1,5 +1,6 @@
 """Admin operations for profile-agent leads and conversations."""
 from fastapi import HTTPException
+from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
 from app.models import AgentLead, AgentMessage, AgentSession
@@ -38,25 +39,38 @@ def update_lead(db: Session, lead_id: int, status: str) -> dict:
     return lead_dict(lead)
 
 
-def list_sessions(db: Session) -> dict:
-    rows = db.query(AgentSession).order_by(AgentSession.updated_at.desc()).limit(100).all()
-    items = []
-    for row in rows:
-        last = (db.query(AgentMessage).filter(AgentMessage.session_id == row.id)
-                .order_by(AgentMessage.id.desc()).first())
-        unread = (db.query(AgentMessage)
-                  .filter(AgentMessage.session_id == row.id,
-                          AgentMessage.role == "visitor",
-                          AgentMessage.id > (row.owner_last_read_message_id or 0)).count())
-        items.append({"id": row.id, "language": row.language, "mode": row.mode,
-                      "created_at": row.created_at.isoformat() if row.created_at else None,
-                      "updated_at": row.updated_at.isoformat() if row.updated_at else None,
-                      "unread_count": unread,
-                      "last_message": message_dict(last) if last else None})
-    return {"items": items}
+def list_sessions(db: Session, page: int = 1, page_size: int = 100) -> dict:
+    stats = (db.query(
+        AgentMessage.session_id.label("session_id"),
+        func.max(AgentMessage.id).label("last_message_id"),
+        func.sum(case(((AgentMessage.role == "visitor") &
+                       (AgentMessage.id > func.coalesce(
+                           AgentSession.owner_last_read_message_id, 0)), 1),
+                      else_=0)).label("unread_count"),
+    ).join(AgentSession, AgentSession.id == AgentMessage.session_id)
+     .group_by(AgentMessage.session_id).subquery())
+    unread_expr = func.coalesce(stats.c.unread_count, 0)
+    query = (db.query(AgentSession, AgentMessage, unread_expr.label("unread_count"),
+                      func.count().over().label("total"),
+                      func.sum(unread_expr).over().label("total_unread"))
+             .outerjoin(stats, stats.c.session_id == AgentSession.id)
+             .outerjoin(AgentMessage, AgentMessage.id == stats.c.last_message_id)
+             .group_by(AgentSession.id, AgentMessage.id, stats.c.last_message_id)
+             .order_by(func.coalesce(stats.c.last_message_id, 0).desc(), AgentSession.id.desc()))
+    rows = query.offset((page - 1) * page_size).limit(page_size).all()
+    items = [{"id": row.id, "language": row.language, "mode": row.mode,
+              "created_at": row.created_at.isoformat() if row.created_at else None,
+              "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+              "unread_count": int(unread or 0),
+              "last_message": message_dict(last) if last else None}
+             for row, last, unread, _, _ in rows]
+    return {"items": items, "total": int(rows[0][3]) if rows else 0,
+            "total_unread": int(rows[0][4] or 0) if rows else 0,
+            "page": page, "page_size": page_size}
 
 
-def session_messages(db: Session, session_id: int, after_id: int, limit: int) -> dict:
+def session_messages(db: Session, session_id: int, after_id: int, limit: int,
+                     mark_read: bool = True) -> dict:
     session = get_admin_session(db, session_id)
     total = db.query(AgentMessage).filter(AgentMessage.session_id == session.id).count()
     rows = (db.query(AgentMessage).filter(AgentMessage.session_id == session.id,
@@ -64,7 +78,7 @@ def session_messages(db: Session, session_id: int, after_id: int, limit: int) ->
             .order_by(AgentMessage.id.asc()).limit(limit + 1).all())
     has_more = len(rows) > limit
     rows = rows[:limit]
-    if rows:
+    if rows and mark_read:
         session.owner_last_read_message_id = max(
             session.owner_last_read_message_id or 0, rows[-1].id)
         db.commit()

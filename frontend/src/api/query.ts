@@ -19,7 +19,8 @@ export const queryKeys = {
   revisions: (entityType: string, entityId: number, page: number) =>
     ['api', 'admin', 'revisions', entityType, entityId, page] as const,
   agentLeads: (page: number) => ['api', 'admin', 'agent', 'leads', page] as const,
-  agentSessions: ['api', 'admin', 'agent', 'sessions'] as const,
+  agentSessions: (page: number) => ['api', 'admin', 'agent', 'sessions', page] as const,
+  agentSessionsBadge: ['api', 'admin', 'agent', 'sessions', 'badge'] as const,
   agentTranscript: (sessionId: number | null) => ['api', 'admin', 'agent', 'transcript', sessionId] as const,
 }
 
