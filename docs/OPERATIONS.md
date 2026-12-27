@@ -29,6 +29,8 @@
 - Update locks deliberately, run CI, and review `npm audit` output.
 
 ## MFA, email notifications, revisions
+- Arabic operator setup guide: `docs/SETUP_MFA_SMTP_BACKUP_AR.md` (MFA, SMTP,
+  scheduled rclone backup, launch checklist).
 - Admin MFA (TOTP): `POST /api/v1/auth/mfa/setup` then `/mfa/enable` with a code
   from an authenticator app; login then requires `totp_code`. The secret is stored
   encrypted with a key derived from `SECRET_KEY`, so rotating `SECRET_KEY`
