@@ -218,56 +218,62 @@ jobs:
         run: |
           if ! docker compose up -d --build --wait --wait-timeout 300; then
             docker compose ps -a
-            diag=$(docker compose logs --tail=60 backend db frontend 2>&1 | tail -c 3000 | tr '\n' ' ' | cut -c1-3000)
+            diag=$(docker compose logs --tail=60 backend db frontend 2>&1 | tail -c 3000 | tr '\n' ' ' | sed 's/%/%25/g' | cut -c1-3000)
             echo "::error::compose stack failed to start. $diag"
             exit 1
           fi
       - name: Check headers, feeds, agent session and spoofed forwarded IP
         run: |
           python3 - <<'PY'
-          import http.cookiejar, json, urllib.request, urllib.error
-          base = "http://localhost:8080"
-          jar = http.cookiejar.CookieJar()
-          opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
-          def call(method, path, body=None, headers=None):
-              data = json.dumps(body).encode() if body is not None else None
-              req = urllib.request.Request(base + path, data=data, method=method,
-                  headers={"Content-Type": "application/json", **(headers or {})})
-              try:
-                  with opener.open(req, timeout=15) as resp:
-                      return resp.status, resp.headers, resp.read().decode()
-              except urllib.error.HTTPError as e:
-                  return e.code, e.headers, e.read().decode()
-          status, headers, _ = call("GET", "/en")
-          assert status == 200, status
-          policy = headers.get("Permissions-Policy", "")
-          assert "microphone=(self)" in policy, policy
-          assert headers.get("X-Content-Type-Options") == "nosniff"
-          assert headers.get("X-Frame-Options") == "DENY"
-          for path in ("/feed.xml", "/sitemap.xml"):
-              status, _, body = call("GET", path)
-              assert status == 200 and "<" in body, (path, status)
-          status, _, body = call("POST", "/api/v1/public/agent/session", {"language": "en"})
-          assert status == 200, (status, body)
-          token = json.loads(body)["session_token"]
-          # IP limit is 2: two messages pass, the third is limited even with
-          # a spoofed X-Forwarded-For, proving nginx overwrites it.
-          codes = []
-          for i, spoof in enumerate(("203.0.113.1", "203.0.113.2", "203.0.113.3")):
-              status, _, body = call("POST", "/api/v1/public/agent/message",
-                  {"session_token": token, "content": f"hello {i}", "client_message_id": f"ci-{i}"},
-                  {"X-Forwarded-For": spoof})
-              codes.append(status)
-          assert codes == [200, 200, 429], codes
-          # Seed one published project for the prerender detail check.
-          status, _, body = call("POST", "/api/v1/auth/login",
-              {"email": "admin@ci.example.com", "password": "ci-throwaway-admin-password-123"})
-          assert status == 200, (status, body)
-          status, _, body = call("POST", "/api/v1/admin/projects",
-              {"title": "CI Detail Project", "status": "published", "excerpt": "Prerender check"},
-              {"X-CSRF-Protection": "1"})
-          assert status == 201, (status, body)
-          print("compose checks passed")
+          import traceback
+          try:
+           import http.cookiejar, json, urllib.request, urllib.error
+           base = "http://localhost:8080"
+           jar = http.cookiejar.CookieJar()
+           opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+           def call(method, path, body=None, headers=None):
+               data = json.dumps(body).encode() if body is not None else None
+               req = urllib.request.Request(base + path, data=data, method=method,
+                   headers={"Content-Type": "application/json", **(headers or {})})
+               try:
+                   with opener.open(req, timeout=15) as resp:
+                       return resp.status, resp.headers, resp.read().decode()
+               except urllib.error.HTTPError as e:
+                   return e.code, e.headers, e.read().decode()
+           status, headers, _ = call("GET", "/en")
+           assert status == 200, status
+           policy = headers.get("Permissions-Policy", "")
+           assert "microphone=(self)" in policy, policy
+           assert headers.get("X-Content-Type-Options") == "nosniff"
+           assert headers.get("X-Frame-Options") == "DENY"
+           for path in ("/feed.xml", "/sitemap.xml"):
+               status, _, body = call("GET", path)
+               assert status == 200 and "<" in body, (path, status)
+           status, _, body = call("POST", "/api/v1/public/agent/session", {"language": "en"})
+           assert status == 200, (status, body)
+           token = json.loads(body)["session_token"]
+           # IP limit is 2: two messages pass, the third is limited even with
+           # a spoofed X-Forwarded-For, proving nginx overwrites it.
+           codes = []
+           for i, spoof in enumerate(("203.0.113.1", "203.0.113.2", "203.0.113.3")):
+               status, _, body = call("POST", "/api/v1/public/agent/message",
+                   {"session_token": token, "content": f"hello {i}", "client_message_id": f"ci-{i}"},
+                   {"X-Forwarded-For": spoof})
+               codes.append(status)
+           assert codes == [200, 200, 429], codes
+           # Seed one published project for the prerender detail check.
+           status, _, body = call("POST", "/api/v1/auth/login",
+               {"email": "admin@ci.example.com", "password": "ci-throwaway-admin-password-123"})
+           assert status == 200, (status, body)
+           status, _, body = call("POST", "/api/v1/admin/projects",
+               {"title": "CI Detail Project", "status": "published", "excerpt": "Prerender check"},
+               {"X-CSRF-Protection": "1"})
+           assert status == 201, (status, body)
+           print("compose checks passed")
+          except Exception:
+              diag = traceback.format_exc().replace('%', '%25').replace('\n', ' | ')[-2500:]
+              print(f'::error::compose checks failed. {diag}')
+              raise
           PY
       - name: Prerender detail pages into the running stack
         run: |
