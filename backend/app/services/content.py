@@ -54,7 +54,28 @@ def snapshot_row(row) -> dict:
     return data
 
 
+# Contact messages carry visitor PII; never snapshot them into revisions.
+NO_REVISION_ENTITIES = {"message"}
+
+
+def not_deleted(query, model):
+    """Shared 'not soft-deleted' filter for public and dashboard queries."""
+    if hasattr(model, "deleted_at"):
+        query = query.filter(model.deleted_at.is_(None))
+    return query
+
+
+def published(query, model):
+    """Shared 'published and not soft-deleted' filter."""
+    query = not_deleted(query, model)
+    if hasattr(model, "status"):
+        query = query.filter(model.status == "published")
+    return query
+
+
 def record_revision(db: Session, row, entity_name: str, action: str) -> None:
+    if entity_name in NO_REVISION_ENTITIES:
+        return
     db.add(ContentRevision(entity_type=entity_name, entity_id=row.id, action=action,
                            snapshot=snapshot_row(row)))
 
@@ -146,8 +167,8 @@ def escape_like(value: str) -> str:
 
 def list_query(db: Session, model, search: str | None = None, status: str | None = None, category: str | None = None, include_deleted: bool = False):
     query = db.query(model)
-    if hasattr(model, "deleted_at") and not include_deleted:
-        query = query.filter(model.deleted_at.is_(None))
+    if not include_deleted:
+        query = not_deleted(query, model)
     if status and hasattr(model, "status"):
         query = query.filter(model.status == status)
     if category and hasattr(model, "category"):

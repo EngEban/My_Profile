@@ -26,6 +26,8 @@ class Settings(BaseSettings):
     trusted_proxy_ips: str = "127.0.0.1,::1"
     contact_retention_days: int = 365
     activity_retention_days: int = 365
+    deleted_message_retention_days: int = 30
+    retention_poll_seconds: int = 3600
     # Optional contact-message email notification (SMTP). Disabled unless
     # SMTP_HOST and NOTIFY_EMAIL_TO are set by the operator; no defaults send mail.
     smtp_host: str | None = None
@@ -122,7 +124,8 @@ class Settings(BaseSettings):
             raise ValueError("AGENT_LLM_TIMEOUT_SECONDS must be between 1 and 12")
         return value
 
-    @field_validator("max_upload_size_mb", "contact_retention_days", "activity_retention_days", "smtp_port",
+    @field_validator("max_upload_size_mb", "contact_retention_days", "activity_retention_days", "deleted_message_retention_days",
+                     "retention_poll_seconds", "smtp_port",
                      "agent_max_messages_per_session", "agent_retention_days", "agent_retrieval_limit",
                      "agent_llm_max_tokens", "agent_llm_timeout_seconds", "agent_llm_daily_call_cap",
                      "notification_outbox_poll_seconds", "notification_outbox_max_attempts",

@@ -5,7 +5,7 @@ from app.db.session import get_db
 from app.models import Profile, Project, ResearchItem, Article, Skill, Experience, Education, Certification, WebsiteSetting, ContactMessage, CustomPage
 from app.schemas.content import ContactInput
 from app.core.config import settings as app_settings
-from app.services.content import serialize_public, serialize_public_many, public_settings, escape_like, rate_limit_exceeded, record_rate_limit_hit
+from app.services.content import serialize_public, serialize_public_many, public_settings, escape_like, rate_limit_exceeded, record_rate_limit_hit, published
 import hmac
 import hashlib
 
@@ -21,11 +21,7 @@ def published_list(
     page: int = 1,
     page_size: int = 12,
 ):
-    query = db.query(model)
-    if hasattr(model, "deleted_at"):
-        query = query.filter(model.deleted_at.is_(None))
-    if hasattr(model, "status"):
-        query = query.filter(model.status == "published")
+    query = published(db.query(model), model)
     if hasattr(model, "is_visible"):
         query = query.filter(model.is_visible.is_(True))
     if featured is not None and hasattr(model, "is_featured"):
@@ -64,11 +60,7 @@ def published_list(
 
 
 def published_detail(db: Session, model, slug: str):
-    query = db.query(model).filter(model.slug == slug)
-    if hasattr(model, "deleted_at"):
-        query = query.filter(model.deleted_at.is_(None))
-    if hasattr(model, "status"):
-        query = query.filter(model.status == "published")
+    query = published(db.query(model).filter(model.slug == slug), model)
     row = query.first()
     if not row:
         raise HTTPException(status_code=404, detail="Content not found")
@@ -125,9 +117,8 @@ def certifications(page: int = Query(1, ge=1, le=1000), page_size: int = Query(5
 
 @router.get("/pages/navigation")
 def page_navigation(db: Session = Depends(get_db)):
-    rows = db.query(CustomPage).filter(
-        CustomPage.status == "published", CustomPage.show_in_navigation.is_(True),
-        CustomPage.deleted_at.is_(None)
+    rows = published(db.query(CustomPage), CustomPage).filter(
+        CustomPage.show_in_navigation.is_(True)
     ).order_by(CustomPage.navigation_order.asc(), CustomPage.title.asc()).all()
     return {"items": serialize_public_many(rows, db, detail=False), "total": len(rows)}
 
