@@ -64,6 +64,7 @@ class Settings(BaseSettings):
     agent_llm_max_tokens: int = 600
     agent_llm_timeout_seconds: int = 8
     agent_llm_daily_call_cap: int = 200
+    agent_llm_max_tool_rounds: int = 3
 
     @field_validator(
         "admin_email", "admin_password", "smtp_host", "smtp_username",
@@ -128,6 +129,7 @@ class Settings(BaseSettings):
                      "retention_poll_seconds", "smtp_port",
                      "agent_max_messages_per_session", "agent_retention_days", "agent_retrieval_limit",
                      "agent_llm_max_tokens", "agent_llm_timeout_seconds", "agent_llm_daily_call_cap",
+                     "agent_llm_max_tool_rounds",
                      "notification_outbox_poll_seconds", "notification_outbox_max_attempts",
                      "agent_message_ip_limit", "agent_message_ip_window_seconds",
                      "agent_message_session_limit", "agent_message_session_window_seconds",
