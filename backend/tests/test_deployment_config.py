@@ -136,3 +136,12 @@ def test_frontend_build_receives_public_site_url_and_postdeploy_prerender_exists
     assert "PRERENDER_API_URL" in script
     assert "docker compose cp" in script
     assert "nginx -s reload" in script
+
+
+def test_frontend_nginx_keeps_only_capabilities_it_needs():
+    # cap_drop ALL alone makes nginx:1.27-alpine exit at startup: its master
+    # chowns cache dirs to the nginx user, then setgid/setuids the workers.
+    frontend = compose_service_block("frontend")
+    assert "cap_drop:\n      - ALL" in frontend
+    for capability in ("CHOWN", "SETGID", "SETUID"):
+        assert f"      - {capability}" in frontend
