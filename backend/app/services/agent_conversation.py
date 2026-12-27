@@ -42,6 +42,7 @@ class ConversationOutcome:
     lead_created: bool = False
     prepared: dict | None = None
     prepared_suffix: str = ""
+    committed: bool = False
 
 
 @dataclass
@@ -127,6 +128,22 @@ def _duplicate_result(db: Session, session_id: int, client_message_id: str | Non
         return None
     if existing.response_payload and existing.response_payload.get("status") != "processing":
         return {**existing.response_payload, "duplicate": True}
+    started = None
+    if existing.response_payload:
+        raw = existing.response_payload.get("started_at")
+        if isinstance(raw, str):
+            try:
+                started = datetime.fromisoformat(raw)
+            except ValueError:
+                started = None
+    if started is None:
+        started = existing.created_at
+    if started is not None and started.tzinfo is None:
+        started = started.replace(tzinfo=timezone.utc)
+    if started is not None and datetime.now(timezone.utc) - started > timedelta(seconds=60):
+        # Stale processing (e.g. the process died mid-provider-call):
+        # reprocess the same visitor message instead of 409 forever.
+        return {"_stale_visitor_message_id": existing.id}
     raise HTTPException(status_code=409,
                         detail="Message is still being processed; retry shortly.")
 
@@ -381,24 +398,73 @@ def _route_turn(turn: _Turn) -> ConversationOutcome:
     return _prepare_general_answer(turn)
 
 
+def _fallback_answer(prepared, suffix, lang):
+    answer = (prepared or {}).get("fallback")
+    if answer:
+        return answer + suffix
+    answer = ("ما عندي جواب منشور عن هاد السؤال، وما بدي أخترع. بقدر أستلم طلبك أو سؤالك وأوصله لإيبان — اكتب «بدي أطلب مشروع»."
+              if lang == "ar" else
+              "I don't have a published answer for that and won't invent one. I can record your request for Eban — write 'I want to request a project'.")
+    if suffix.startswith("\n\n"):
+        answer = ("ما عندي جواب منشور عن هاد السؤال، وما بدي أخترع." if lang == "ar"
+                  else "I don't have a published answer for that and won't invent one.")
+    return answer + suffix
+
+
+def _finalize(db, session, visitor_msg, reply, lang, state,
+              lead_created=False, client_message_id=None,
+              drop_reply_if_not_agent=False):
+    if session.mode == "agent":
+        session.state = state
+    elif drop_reply_if_not_agent:
+        reply = None
+    reply_msg = add_message(db, session, "agent", reply) if reply else None
+    db.flush()
+    result = {"reply": reply, "language": lang,
+              "lead_created": lead_created, "mode": session.mode,
+              "visitor_message_id": visitor_msg.id,
+              "reply_message_id": reply_msg.id if reply_msg else None}
+    if client_message_id:
+        visitor_msg.response_payload = result
+    db.commit()
+    return result
+
+
 def _complete_prepared(db, session, visitor_msg, outcome, lang):
     """End the DB transaction before any provider call, then reload rows."""
     session_id, visitor_message_id = session.id, visitor_msg.id
     session.state = outcome.state
+    if visitor_msg.client_message_id:
+        visitor_msg.response_payload = {
+            "status": "processing",
+            "started_at": datetime.now(timezone.utc).isoformat(),
+            "fallback": (outcome.prepared or {}).get("fallback"),
+            "suffix": outcome.prepared_suffix,
+            "state": outcome.state,
+            "language": lang,
+        }
     db.commit()
-    allow_provider = _reserve_llm_call(db)
+    outcome.committed = True
     db.rollback()
-    answer = agent_brain.complete_prepared(outcome.prepared, lang,
-                                           allow_provider=allow_provider)
+    try:
+        answer = agent_brain.complete_prepared(
+            outcome.prepared, lang,
+            reserve_provider_call=lambda: _reserve_llm_call(db))
+    except Exception:
+        answer = None
     if not answer:
-        answer = ("ما عندي جواب منشور عن هاد السؤال، وما بدي أخترع. بقدر أستلم طلبك أو سؤالك وأوصله لإيبان — اكتب «بدي أطلب مشروع»."
-                  if lang == "ar" else
-                  "I don't have a published answer for that and won't invent one. I can record your request for Eban — write 'I want to request a project'.")
-        if outcome.prepared_suffix.startswith("\n\n"):
-            answer = ("ما عندي جواب منشور عن هاد السؤال، وما بدي أخترع." if lang == "ar"
-                      else "I don't have a published answer for that and won't invent one.")
-    outcome.reply = answer + outcome.prepared_suffix
-    return db.get(AgentSession, session_id), db.get(AgentMessage, visitor_message_id)
+        outcome.reply = _fallback_answer(outcome.prepared, outcome.prepared_suffix, lang)
+    else:
+        outcome.reply = answer + outcome.prepared_suffix
+    session = db.get(AgentSession, session_id)
+    visitor_msg = db.get(AgentMessage, visitor_message_id)
+    if session is not None:
+        db.refresh(session)
+        if session.mode != "agent":
+            # Owner took over (or closed) during the provider call:
+            # the agent reply must not be added.
+            outcome.reply = None
+    return session, visitor_msg
 
 
 def send_message(db: Session, command: MessageCommand, ip: str, *,
@@ -408,6 +474,16 @@ def send_message(db: Session, command: MessageCommand, ip: str, *,
         raise HTTPException(status_code=503, detail="Agent is disabled")
     session = get_session(db, command.session_token)
     duplicate = _duplicate_result(db, session.id, command.client_message_id)
+    if duplicate is not None and "_stale_visitor_message_id" in duplicate:
+        visitor_msg = db.get(AgentMessage, duplicate["_stale_visitor_message_id"])
+        payload = dict(visitor_msg.response_payload or {})
+        lang = payload.get("language") or session.language
+        prepared = {"fallback": payload.get("fallback")}
+        reply = _fallback_answer(prepared, payload.get("suffix") or "", lang)
+        return _finalize(db, session, visitor_msg, reply, lang,
+                         payload.get("state") or dict(session.state or {}),
+                         client_message_id=command.client_message_id,
+                         drop_reply_if_not_agent=True)
     if duplicate is not None:
         return duplicate
     count = _enforce_limits(db, session, ip)
@@ -415,6 +491,9 @@ def send_message(db: Session, command: MessageCommand, ip: str, *,
     lang, visitor_msg, duplicate = _record_visitor_message(
         db, session, command, text, session.language)
     if duplicate is not None:
+        if "_stale_visitor_message_id" in duplicate:
+            raise HTTPException(status_code=409,
+                                detail="Message is still being processed; retry shortly.")
         return duplicate
     state = dict(session.state or {})
     turn = _Turn(db=db, session=session, text=text, lang=lang, state=state,
@@ -422,17 +501,27 @@ def send_message(db: Session, command: MessageCommand, ip: str, *,
                  visitor_message=visitor_msg, notify_new_visitor=notify_new_visitor,
                  notify_owner=notify_owner)
     _notify_first_visitor(turn)
-    outcome = _route_turn(turn)
-    if outcome.prepared is not None:
-        session, visitor_msg = _complete_prepared(db, session, visitor_msg, outcome, lang)
-    session.state = outcome.state
-    reply_msg = add_message(db, session, "agent", outcome.reply) if outcome.reply else None
-    db.flush()
-    result = {"reply": outcome.reply, "language": lang,
-              "lead_created": outcome.lead_created, "mode": session.mode,
-              "visitor_message_id": visitor_msg.id,
-              "reply_message_id": reply_msg.id if reply_msg else None}
-    if command.client_message_id:
-        visitor_msg.response_payload = result
-    db.commit()
-    return result
+    outcome = None
+    try:
+        outcome = _route_turn(turn)
+        if outcome.prepared is not None:
+            session, visitor_msg = _complete_prepared(db, session, visitor_msg, outcome, lang)
+        return _finalize(db, session, visitor_msg, outcome.reply, lang,
+                         outcome.state, lead_created=outcome.lead_created,
+                         client_message_id=command.client_message_id,
+                         drop_reply_if_not_agent=outcome.prepared is not None)
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception:
+        db.rollback()
+        if outcome is None or not outcome.committed:
+            raise
+        # The visitor message is already committed; never leave it in
+        # "processing" — finalize with the deterministic fallback.
+        session = db.get(AgentSession, session.id)
+        visitor_msg = db.get(AgentMessage, visitor_msg.id)
+        reply = _fallback_answer(outcome.prepared, outcome.prepared_suffix, lang)
+        return _finalize(db, session, visitor_msg, reply, lang, outcome.state,
+                         client_message_id=command.client_message_id,
+                         drop_reply_if_not_agent=True)

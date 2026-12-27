@@ -62,7 +62,7 @@ class Settings(BaseSettings):
     agent_llm_model: str | None = None
     agent_llm_temperature: float = 0.4
     agent_llm_max_tokens: int = 600
-    agent_llm_timeout_seconds: int = 8
+    agent_llm_timeout_seconds: int = 10
     agent_llm_daily_call_cap: int = 200
     agent_llm_max_tool_rounds: int = 3
 
