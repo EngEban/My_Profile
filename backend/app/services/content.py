@@ -165,9 +165,11 @@ def escape_like(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-def list_query(db: Session, model, search: str | None = None, status: str | None = None, category: str | None = None, include_deleted: bool = False):
+def list_query(db: Session, model, search: str | None = None, status: str | None = None, category: str | None = None, include_deleted: bool = False, deleted_only: bool = False):
     query = db.query(model)
-    if not include_deleted:
+    if deleted_only and hasattr(model, "deleted_at"):
+        query = query.filter(model.deleted_at.is_not(None))
+    elif not include_deleted:
         query = not_deleted(query, model)
     if status and hasattr(model, "status"):
         query = query.filter(model.status == status)
