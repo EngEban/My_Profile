@@ -145,3 +145,9 @@ def test_frontend_nginx_keeps_only_capabilities_it_needs():
     assert "cap_drop:\n      - ALL" in frontend
     for capability in ("CHOWN", "SETGID", "SETUID"):
         assert f"      - {capability}" in frontend
+
+
+def test_nginx_redirects_are_relative():
+    # The container listens on 80 but Compose publishes another port (8080),
+    # so absolute redirects would drop the published port and be refused.
+    assert "absolute_redirect off;" in read("frontend/deploy-nginx.conf")
