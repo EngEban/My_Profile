@@ -1,0 +1,362 @@
+[
+  {
+    "text": "بدي أطلب مشروع موقع لمتجري",
+    "language": "ar",
+    "intake": true
+  },
+  {
+    "text": "محتاج مطور يبني لي نظام حجز",
+    "language": "ar",
+    "intake": true
+  },
+  {
+    "text": "أريد توظيف إيبان لمشروع RAG",
+    "language": "ar",
+    "intake": true
+  },
+  {
+    "text": "عندي مشروع وبدي إيبان ينفذه",
+    "language": "ar",
+    "intake": true
+  },
+  {
+    "text": "بتقدر تعملي موقع لشركتي؟",
+    "language": "ar",
+    "intake": true
+  },
+  {
+    "text": "ممكن تبني لي تطبيق جوال؟",
+    "language": "ar",
+    "intake": true
+  },
+  {
+    "text": "بدي استشارة لبناء منصة SaaS",
+    "language": "ar",
+    "intake": true
+  },
+  {
+    "text": "نحتاج مهندس ذكاء اصطناعي لفريقنا",
+    "language": "ar",
+    "intake": true
+  },
+  {
+    "text": "أنا بدي أتعاون مع إيبان على منتج",
+    "language": "ar",
+    "intake": true
+  },
+  {
+    "text": "لو سمحت سجل طلبي لمشروع أتمتة",
+    "language": "ar",
+    "intake": true
+  },
+  {
+    "text": "حابب أوظف إيبان كمستقل",
+    "language": "ar",
+    "intake": true
+  },
+  {
+    "text": "عندي فكرة تطبيق وبدي أبدأ فيها",
+    "language": "ar",
+    "intake": true
+  },
+  {
+    "text": "محتاجين تطوير باك إند لموقعنا",
+    "language": "ar",
+    "intake": true
+  },
+  {
+    "text": "بدي حدا يعملي داشبورد تحليلات",
+    "language": "ar",
+    "intake": true
+  },
+  {
+    "text": "أرغب بطلب خدمة تطوير API",
+    "language": "ar",
+    "intake": true
+  },
+  {
+    "text": "ممكن تساعدني أبني شات بوت لعملي؟",
+    "language": "ar",
+    "intake": true
+  },
+  {
+    "text": "بدنا نطلب مشروع تعلم آلي",
+    "language": "ar",
+    "intake": true
+  },
+  {
+    "text": "أحتاج إيبان يشتغل معنا على RAG",
+    "language": "ar",
+    "intake": true
+  },
+  {
+    "text": "هل اشتغلت على مشروع RAG؟",
+    "language": "ar",
+    "intake": false
+  },
+  {
+    "text": "كيف شغلك؟",
+    "language": "ar",
+    "intake": false
+  },
+  {
+    "text": "هل عندك خبرة بتطوير الويب؟",
+    "language": "ar",
+    "intake": false
+  },
+  {
+    "text": "بتقدر تشتغل بـ React؟",
+    "language": "ar",
+    "intake": false
+  },
+  {
+    "text": "شو آخر مشروع عملته؟",
+    "language": "ar",
+    "intake": false
+  },
+  {
+    "text": "وريني مشاريع الذكاء الاصطناعي",
+    "language": "ar",
+    "intake": false
+  },
+  {
+    "text": "ما هي خدمات إيبان؟",
+    "language": "ar",
+    "intake": false
+  },
+  {
+    "text": "كم سنة خبرة عند إيبان؟",
+    "language": "ar",
+    "intake": false
+  },
+  {
+    "text": "هل يعرف FastAPI؟",
+    "language": "ar",
+    "intake": false
+  },
+  {
+    "text": "شو التقنيات اللي بيستخدمها؟",
+    "language": "ar",
+    "intake": false
+  },
+  {
+    "text": "مش جاهز أوظف حدا هلقيت",
+    "language": "ar",
+    "intake": false
+  },
+  {
+    "text": "لسا ما قررت أبدأ مشروع",
+    "language": "ar",
+    "intake": false
+  },
+  {
+    "text": "بدي أعرف عن خبرته بس",
+    "language": "ar",
+    "intake": false
+  },
+  {
+    "text": "عندي فضول عن شغله السابق",
+    "language": "ar",
+    "intake": false
+  },
+  {
+    "text": "هل اشتغل مع شركات قبل؟",
+    "language": "ar",
+    "intake": false
+  },
+  {
+    "text": "كيف بيشتغل على مشاريع RAG؟",
+    "language": "ar",
+    "intake": false
+  },
+  {
+    "text": "ما بدي أطلب شي، بس بسأل",
+    "language": "ar",
+    "intake": false
+  },
+  {
+    "text": "شو رأيك بتطوير الويب؟",
+    "language": "ar",
+    "intake": false
+  },
+  {
+    "text": "I want to request a project",
+    "language": "en",
+    "intake": true
+  },
+  {
+    "text": "I need a developer to build our booking system",
+    "language": "en",
+    "intake": true
+  },
+  {
+    "text": "We want to hire Eban for a RAG project",
+    "language": "en",
+    "intake": true
+  },
+  {
+    "text": "Can you build me a website?",
+    "language": "en",
+    "intake": true
+  },
+  {
+    "text": "Could you develop an app for my shop?",
+    "language": "en",
+    "intake": true
+  },
+  {
+    "text": "I need help building a SaaS platform",
+    "language": "en",
+    "intake": true
+  },
+  {
+    "text": "We are looking to hire an AI engineer",
+    "language": "en",
+    "intake": true
+  },
+  {
+    "text": "Please record my request for automation work",
+    "language": "en",
+    "intake": true
+  },
+  {
+    "text": "I would like to work with Eban on a product",
+    "language": "en",
+    "intake": true
+  },
+  {
+    "text": "I have a project and need Eban to build it",
+    "language": "en",
+    "intake": true
+  },
+  {
+    "text": "Can Eban create a dashboard for us?",
+    "language": "en",
+    "intake": true
+  },
+  {
+    "text": "I want a consultation about our backend",
+    "language": "en",
+    "intake": true
+  },
+  {
+    "text": "We need someone to develop an API",
+    "language": "en",
+    "intake": true
+  },
+  {
+    "text": "I'd like to hire Eban as a freelancer",
+    "language": "en",
+    "intake": true
+  },
+  {
+    "text": "Please help me build a chatbot for my business",
+    "language": "en",
+    "intake": true
+  },
+  {
+    "text": "I am looking for a developer for my startup",
+    "language": "en",
+    "intake": true
+  },
+  {
+    "text": "Can you make a mobile app for me?",
+    "language": "en",
+    "intake": true
+  },
+  {
+    "text": "We'd like to request a machine learning project",
+    "language": "en",
+    "intake": true
+  },
+  {
+    "text": "Have you built any project with RAG?",
+    "language": "en",
+    "intake": false
+  },
+  {
+    "text": "How is your work?",
+    "language": "en",
+    "intake": false
+  },
+  {
+    "text": "Do you have web development experience?",
+    "language": "en",
+    "intake": false
+  },
+  {
+    "text": "Can you work with React?",
+    "language": "en",
+    "intake": false
+  },
+  {
+    "text": "What was your last project?",
+    "language": "en",
+    "intake": false
+  },
+  {
+    "text": "Show me the AI projects",
+    "language": "en",
+    "intake": false
+  },
+  {
+    "text": "What services does Eban offer?",
+    "language": "en",
+    "intake": false
+  },
+  {
+    "text": "How many years of experience does he have?",
+    "language": "en",
+    "intake": false
+  },
+  {
+    "text": "Does he know FastAPI?",
+    "language": "en",
+    "intake": false
+  },
+  {
+    "text": "Which technologies does he use?",
+    "language": "en",
+    "intake": false
+  },
+  {
+    "text": "I am not ready to hire yet",
+    "language": "en",
+    "intake": false
+  },
+  {
+    "text": "I have not decided to start a project",
+    "language": "en",
+    "intake": false
+  },
+  {
+    "text": "I just want to know about his experience",
+    "language": "en",
+    "intake": false
+  },
+  {
+    "text": "I am curious about his previous work",
+    "language": "en",
+    "intake": false
+  },
+  {
+    "text": "Has he worked with companies before?",
+    "language": "en",
+    "intake": false
+  },
+  {
+    "text": "How does he approach RAG projects?",
+    "language": "en",
+    "intake": false
+  },
+  {
+    "text": "I do not need anything, just asking",
+    "language": "en",
+    "intake": false
+  },
+  {
+    "text": "What do you think about web development?",
+    "language": "en",
+    "intake": false
+  }
+]

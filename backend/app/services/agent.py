@@ -6,8 +6,8 @@ agent_intake, or agent_knowledge); existing callers keep working here.
 from app.services.agent_intake import (  # noqa: F401
     DISCLAIMER, FIT_KEYWORDS, FOCUS_STEER, FOCUS_STEER_AFTER, INTAKE_FIELDS,
     INTAKE_INTENT, QUESTIONS, URGENT_KEYWORDS, _keyword_present, classify,
-    commitment_reply, draft_reply, forbidden_reply, next_intake_field,
-    summary_text, wants_intake,
+    INTAKE_OFFER, commitment_reply, draft_reply, forbidden_reply,
+    might_want_intake, next_intake_field, summary_text, wants_intake,
 )
 from app.services.agent_knowledge import knowledge_answer  # noqa: F401
 from app.services.agent_text import (  # noqa: F401
