@@ -22,36 +22,64 @@ def _sanitize_image(content: bytes, ext: str):
     """Decode, bound dimensions, strip EXIF/metadata, re-encode, and build
     responsive WebP variants. Returns (bytes, width, height, [(width, bytes)])."""
     try:
-        from PIL import Image, ImageOps
+        from PIL import Image, ImageOps, ImageSequence
     except ImportError as exc:  # pragma: no cover
         raise HTTPException(status_code=500, detail="Image processing is unavailable") from exc
     try:
         with Image.open(BytesIO(content)) as image:
             image.verify()
         with Image.open(BytesIO(content)) as image:
-            if image.width > MAX_IMAGE_DIMENSION or image.height > MAX_IMAGE_DIMENSION or image.width * image.height > MAX_IMAGE_PIXELS:
-                raise HTTPException(status_code=413, detail="Image dimensions are too large")
-            frames = getattr(image, "n_frames", 1)
-            image = ImageOps.exif_transpose(image)
-            width, height = image.width, image.height
+            total_pixels = 0
+            frames = []
+            durations = []
+            for frame in ImageSequence.Iterator(image):
+                if frame.width > MAX_IMAGE_DIMENSION or frame.height > MAX_IMAGE_DIMENSION:
+                    raise HTTPException(status_code=413, detail="Image dimensions are too large")
+                total_pixels += frame.width * frame.height
+                if total_pixels > MAX_IMAGE_PIXELS:
+                    raise HTTPException(status_code=413, detail="Image dimensions are too large")
+                durations.append(frame.info.get("duration", image.info.get("duration", 100)))
+                frames.append(frame.copy())
+            loop = image.info.get("loop", 0)
+            first = ImageOps.exif_transpose(frames[0]) if len(frames) == 1 else frames[0]
+            width, height = first.width, first.height
             variants = []
             if ext != ".gif":
                 for target in VARIANT_WIDTHS:
                     if target < width:
-                        resized = image.copy()
-                        resized.thumbnail((target, target * 4), Image.LANCZOS)
+                        resized_frames = []
+                        for frame in frames:
+                            resized = frame.copy()
+                            resized.thumbnail((target, target * 4), Image.LANCZOS)
+                            if resized.mode in {"RGBA", "LA"} or (resized.mode == "P" and "transparency" in resized.info):
+                                resized = resized.convert("RGBA")
+                            elif resized.mode != "RGB":
+                                resized = resized.convert("RGB")
+                            resized_frames.append(resized)
                         vout = BytesIO()
-                        resized.convert("RGB").save(vout, format="WEBP", quality=82)
-                        variants.append((resized.width, vout.getvalue()))
+                        if len(resized_frames) > 1:
+                            resized_frames[0].save(vout, format="WEBP", quality=82, save_all=True,
+                                                   append_images=resized_frames[1:], duration=durations, loop=loop)
+                        else:
+                            resized_frames[0].save(vout, format="WEBP", quality=82)
+                        variants.append((resized_frames[0].width, vout.getvalue()))
             out = BytesIO()
             if ext in {".jpg", ".jpeg"}:
-                image.convert("RGB").save(out, format="JPEG", quality=88, optimize=True)
+                first.convert("RGB").save(out, format="JPEG", quality=88, optimize=True)
             elif ext == ".png":
-                image.save(out, format="PNG", optimize=True)
+                first.save(out, format="PNG", optimize=True)
             elif ext == ".webp":
-                image.save(out, format="WEBP", quality=88)
+                if len(frames) > 1:
+                    frames[0].save(out, format="WEBP", quality=88, save_all=True,
+                                   append_images=frames[1:], duration=durations, loop=loop)
+                else:
+                    first.save(out, format="WEBP", quality=88)
             elif ext == ".gif":
-                image.save(out, format="GIF", save_all=frames > 1)
+                if len(frames) > 1:
+                    frames[0].save(out, format="GIF", save_all=True,
+                                   append_images=frames[1:], duration=durations, loop=loop)
+                else:
+                    first.save(out, format="GIF")
             else:  # pragma: no cover
                 raise HTTPException(status_code=415, detail="Unsupported image type")
             return out.getvalue(), width, height, variants
@@ -59,6 +87,8 @@ def _sanitize_image(content: bytes, ext: str):
         raise
     except Exception as exc:
         raise HTTPException(status_code=415, detail="The uploaded image could not be decoded") from exc
+
+
 ALLOWED = {
     ".jpg": {"image/jpeg"}, ".jpeg": {"image/jpeg"}, ".png": {"image/png"},
     ".webp": {"image/webp"}, ".gif": {"image/gif"}, ".pdf": {"application/pdf"},
@@ -66,13 +96,13 @@ ALLOWED = {
 
 
 @router.post("/upload")
-async def upload_media(file: UploadFile = File(...), db: Session = Depends(get_db), admin: AdminUser = Depends(get_current_admin)):
+def upload_media(file: UploadFile = File(...), db: Session = Depends(get_db), admin: AdminUser = Depends(get_current_admin)):
     original = Path(file.filename or "upload").name
     ext = Path(original).suffix.lower()
     mime = (file.content_type or "").lower()
     if ext not in ALLOWED or mime not in ALLOWED[ext]:
         raise HTTPException(status_code=415, detail="Only JPG, PNG, WEBP, GIF and PDF files are allowed")
-    content = await file.read(settings.max_upload_size_mb * 1024 * 1024 + 1)
+    content = file.file.read(settings.max_upload_size_mb * 1024 * 1024 + 1)
     if not content:
         raise HTTPException(status_code=400, detail="The uploaded file is empty")
     if len(content) > settings.max_upload_size_mb * 1024 * 1024:
@@ -103,13 +133,21 @@ async def upload_media(file: UploadFile = File(...), db: Session = Depends(get_d
         for variant in variant_files:
             (settings.upload_path / variant["_name"]).write_bytes(variant["_bytes"])
     except OSError as exc:
+        for candidate in [target, *[settings.upload_path / v["_name"] for v in variant_files]]:
+            candidate.unlink(missing_ok=True)
         raise HTTPException(status_code=500, detail="Could not store the uploaded file") from exc
     media = MediaAsset(filename=original[:255], stored_name=stored, url=f"/uploads/{stored}", mime_type=mime,
                        size_bytes=len(content), width=width, height=height,
                        variants=[{"url": v["url"], "width": v["width"]} for v in variant_files])
     db.add(media)
     log_activity(db, "uploaded", "media", None, f"Uploaded media: {original}")
-    db.commit()
+    try:
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        for candidate in [target, *[settings.upload_path / v["_name"] for v in variant_files]]:
+            candidate.unlink(missing_ok=True)
+        raise HTTPException(status_code=500, detail="Could not store the uploaded file") from exc
     db.refresh(media)
     return serialize(media, db, False)
 
