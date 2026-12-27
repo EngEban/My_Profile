@@ -35,6 +35,22 @@ class Settings(BaseSettings):
     smtp_from: str | None = None
     smtp_use_tls: bool = True
     notify_email_to: str | None = None
+    # Profile agent: on by default, deterministic answers from published
+    # content; no paid provider or secret required. Owner can disable.
+    agent_enabled: bool = True
+    agent_max_messages_per_session: int = 40
+    agent_retention_days: int = 365
+    agent_knowledge_path: str = "agent_knowledge/persona.json"
+    agent_retrieval_limit: int = 6
+    # Optional OpenAI-compatible LLM. Off by default; enabling it is an
+    # operator decision with their own key, model, and spending cap.
+    agent_llm_enabled: bool = False
+    agent_llm_base_url: str = "https://api.openai.com/v1"
+    agent_llm_api_key: str | None = None
+    agent_llm_model: str | None = None
+    agent_llm_temperature: float = 0.4
+    agent_llm_max_tokens: int = 600
+    agent_llm_timeout_seconds: int = 30
 
     @field_validator("environment")
     @classmethod
@@ -59,7 +75,24 @@ class Settings(BaseSettings):
             raise ValueError("ACCESS_TOKEN_EXPIRE_MINUTES must be between 5 and 720")
         return value
 
-    @field_validator("max_upload_size_mb", "contact_retention_days", "activity_retention_days", "smtp_port")
+    @field_validator("agent_llm_base_url")
+    @classmethod
+    def validate_agent_llm_base_url(cls, value: str) -> str:
+        parsed = urlparse(value.strip())
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise ValueError("AGENT_LLM_BASE_URL must be an absolute http(s) URL")
+        return value.strip().rstrip("/")
+
+    @field_validator("agent_llm_temperature")
+    @classmethod
+    def validate_agent_llm_temperature(cls, value: float) -> float:
+        if not 0 <= value <= 1:
+            raise ValueError("AGENT_LLM_TEMPERATURE must be between 0 and 1")
+        return value
+
+    @field_validator("max_upload_size_mb", "contact_retention_days", "activity_retention_days", "smtp_port",
+                     "agent_max_messages_per_session", "agent_retention_days", "agent_retrieval_limit",
+                     "agent_llm_max_tokens", "agent_llm_timeout_seconds")
     @classmethod
     def validate_positive(cls, value: int) -> int:
         if value <= 0:

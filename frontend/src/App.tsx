@@ -19,6 +19,7 @@ const PublicContact = lazy(() => import('./pages/public/PublicContact'))
 const PublicSkills = lazy(() => import('./pages/public/PublicSkills'))
 const PublicCustomPage = lazy(() => import('./pages/public/PublicCustomPage'))
 const PagesPage = lazy(() => import('./pages/PagesPage'))
+const AgentPage = lazy(() => import('./pages/AgentPage'))
 const NotFound = lazy(() => import('./pages/NotFound'))
 
 function RouteFallback() {
@@ -49,6 +50,7 @@ export default function App() {
       <Route path="messages" element={<MessagesPage />} />
       <Route path="settings" element={<SettingsPage />} />
       <Route path="pages" element={<PagesPage />} />
+      <Route path="agent" element={<AgentPage />} />
     </Route>
     <Route path="/:lang?" element={<PublicLayout />}>
       <Route index element={<PublicHome />} />

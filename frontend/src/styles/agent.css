@@ -1,0 +1,21 @@
+/* Functional agent chat using the site's existing palette variables only.
+   Visual identity is the owner's to replace with his design. */
+.agent-chat{position:fixed;bottom:20px;inset-inline-end:20px;z-index:60;display:flex;flex-direction:column;align-items:flex-end;gap:10px;font-family:inherit}
+.agent-fab{display:flex;align-items:center;gap:8px;border:0;border-radius:999px;padding:11px 16px;background:var(--color-dark,#0F1B2E);color:#fff;font-size:12px;font-weight:700;box-shadow:var(--shadow)}
+.agent-panel{width:min(360px,calc(100vw - 32px));max-height:min(560px,calc(100vh - 110px));display:flex;flex-direction:column;background:var(--color-surface,#fff);color:var(--color-text,#101C3A);border:1px solid var(--color-border,#DDE6F5);border-radius:14px;box-shadow:var(--shadow);overflow:hidden}
+.agent-head{display:flex;justify-content:space-between;align-items:center;padding:12px 14px;border-bottom:1px solid var(--color-border,#DDE6F5);font-size:13px}
+.agent-head button{border:0;background:transparent;color:inherit}
+.agent-privacy{margin:0;padding:8px 14px;font-size:10px;line-height:1.6;color:var(--color-muted,#71809A);background:var(--color-soft,#EAF0FB)}
+.agent-log{flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:8px;min-height:180px}
+.agent-msg{display:flex;gap:6px;align-items:flex-start;max-width:88%;padding:9px 11px;border-radius:12px;font-size:12px;line-height:1.7;white-space:pre-wrap}
+.agent-msg.agent,.agent-msg.owner{background:var(--color-soft,#EAF0FB);align-self:flex-start}
+.agent-msg.visitor{background:var(--color-primary,#245BFF);color:#fff;align-self:flex-end}
+.agent-speak{border:0;background:transparent;color:inherit;opacity:.7;padding:2px}
+.agent-suggestions{display:flex;flex-wrap:wrap;gap:6px;padding:0 12px 10px}
+.agent-suggestions button{border:1px solid var(--color-border,#DDE6F5);background:transparent;color:inherit;border-radius:999px;padding:6px 10px;font-size:11px}
+.agent-error{margin:0;padding:0 14px 8px;font-size:11px;color:var(--red,#d94d5b)}
+.agent-form{display:flex;gap:6px;padding:10px;border-top:1px solid var(--color-border,#DDE6F5)}
+.agent-form input{flex:1;min-width:0;border:1px solid var(--color-border,#DDE6F5);border-radius:8px;padding:9px;background:transparent;color:inherit;font-size:12px}
+.agent-form button{border:0;border-radius:8px;padding:0 12px;background:var(--color-primary,#245BFF);color:#fff}
+.agent-form .agent-mic{background:var(--color-soft,#EAF0FB);color:var(--color-text,#101C3A)}
+.agent-form .agent-mic.listening{background:var(--red,#d94d5b);color:#fff}

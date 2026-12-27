@@ -21,6 +21,7 @@ const sections = [
     { to: '/admin/pages', label: 'Pages', icon: Files },
     { to: '/admin/media', label: 'Media library', icon: Images },
     { to: '/admin/messages', label: 'Messages', icon: Mail },
+    { to: '/admin/agent', label: 'Profile agent', icon: Mail },
     { to: '/admin/settings', label: 'Site settings', icon: Settings },
   ] },
 ]

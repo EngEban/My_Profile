@@ -300,3 +300,42 @@ class ContentRevision(Base):
     action: Mapped[str] = mapped_column(String(40), nullable=False)
     snapshot: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class AgentSession(TimestampMixin, Base):
+    __tablename__ = "agent_sessions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    language: Mapped[str] = mapped_column(String(5), default="ar", nullable=False)
+    mode: Mapped[str] = mapped_column(String(20), default="agent", index=True, nullable=False)  # agent|owner|closed
+    state: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ip_hash: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+
+
+class AgentMessage(Base):
+    __tablename__ = "agent_messages"
+    __table_args__ = (Index("ix_agent_messages_session_created", "session_id", "created_at"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    session_id: Mapped[int] = mapped_column(ForeignKey("agent_sessions.id", ondelete="CASCADE"), index=True, nullable=False)
+    role: Mapped[str] = mapped_column(String(20), nullable=False)  # visitor|agent|owner
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    channel: Mapped[str] = mapped_column(String(10), default="text", nullable=False)  # text|voice
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class AgentLead(TimestampMixin, Base):
+    __tablename__ = "agent_leads"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    session_id: Mapped[int] = mapped_column(ForeignKey("agent_sessions.id", ondelete="CASCADE"), index=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(160), default="", nullable=False)
+    contact: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    request_type: Mapped[str] = mapped_column(String(160), default="", nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    timeline: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    summary: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    priority: Mapped[str] = mapped_column(String(20), default="normal", index=True, nullable=False)
+    fit: Mapped[str] = mapped_column(String(20), default="review", nullable=False)
+    seriousness: Mapped[str] = mapped_column(String(20), default="partial", nullable=False)
+    status: Mapped[str] = mapped_column(String(30), default="new", index=True, nullable=False)
+    draft_reply: Mapped[str] = mapped_column(Text, default="", nullable=False)
