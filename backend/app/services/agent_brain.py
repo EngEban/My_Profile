@@ -14,12 +14,15 @@ from app.services.agent_prompt import (  # noqa: F401
     _western_digits, build_system_prompt, example_messages, sanitize_reply,
 )
 from app.services.agent_retrieval import (  # noqa: F401
-    ARABIC_MARKS_RE, STOPWORDS, TOKEN_RE, _normalize, _tokens, cms_chunks, retrieve,
+    ARABIC_MARKS_RE, STOPWORDS, TOKEN_RE, _normalize, _tokens, all_chunks,
+    cms_chunks, rank_chunks, retrieve,
 )
+from app.services.agent_tools import TOOL_DEFINITIONS, execute_tool
 from app.services.agent_text import is_forbidden
 
 
-def _provider_reply(messages: list[dict]) -> str | None:
+def _provider_chat(messages: list[dict], tools: list[dict] | None = None) -> dict | None:
+    """One OpenAI-compatible chat call; returns the assistant message dict."""
     if not settings.agent_llm_enabled:
         return None
     if not settings.agent_llm_api_key or not settings.agent_llm_model:
@@ -30,6 +33,9 @@ def _provider_reply(messages: list[dict]) -> str | None:
         "temperature": settings.agent_llm_temperature,
         "max_tokens": settings.agent_llm_max_tokens,
     }
+    if tools:
+        payload["tools"] = tools
+        payload["tool_choice"] = "auto"
     request = urllib.request.Request(
         settings.agent_llm_base_url.rstrip("/") + "/chat/completions",
         data=json.dumps(payload).encode("utf-8"),
@@ -40,9 +46,22 @@ def _provider_reply(messages: list[dict]) -> str | None:
     try:
         with urllib.request.urlopen(request, timeout=settings.agent_llm_timeout_seconds) as response:
             data = json.loads(response.read().decode("utf-8"))
-        return data["choices"][0]["message"]["content"]
+        message = data["choices"][0]["message"]
+        return message if isinstance(message, dict) else None
     except (urllib.error.URLError, TimeoutError, KeyError, IndexError, TypeError, ValueError):
         return None
+
+
+def _provider_reply(messages: list[dict], tools: list[dict] | None = None):
+    """Backwards-compatible provider entry point (monkeypatch point).
+
+    Returns the assistant message dict when tools are offered, else text.
+    """
+    message = _provider_chat(messages, tools=tools)
+    if tools:
+        return message
+    content = (message or {}).get("content")
+    return content if isinstance(content, str) and content else None
 
 
 def prepare_answer(db, text: str, lang: str, history: list[dict] | None = None) -> dict:
@@ -52,7 +71,8 @@ def prepare_answer(db, text: str, lang: str, history: list[dict] | None = None) 
     then call complete_prepared(), so no DB transaction is held open during
     the provider call.
     """
-    chunks = retrieve(db, text, lang)
+    snapshot = all_chunks(db, lang)
+    chunks = rank_chunks(snapshot, text)
     messages = []
     if settings.agent_llm_enabled:
         messages = [{"role": "system", "content": build_system_prompt(lang, chunks)}]
@@ -75,18 +95,48 @@ def prepare_answer(db, text: str, lang: str, history: list[dict] | None = None) 
                     if lang == "ar" else
                     "\nIf you'd like, tell me your goal and I'll prepare your request for Eban; he makes the final decision.")
             fallback = head + "\n" + "\n".join(lines) + tail
-    return {"chunks": chunks, "messages": messages, "fallback": fallback,
+    return {"chunks": chunks, "snapshot": snapshot, "messages": messages, "fallback": fallback,
             "llm_available": bool(settings.agent_llm_enabled and settings.agent_llm_api_key
                                   and settings.agent_llm_model)}
 
 
 def complete_prepared(prepared: dict, lang: str, *, allow_provider: bool = True) -> str | None:
-    """Call the provider (no DB access) or return the deterministic fallback."""
+    """Call the provider (no DB access) or return the deterministic fallback.
+
+    Read-only tools run against the approved-knowledge snapshot captured in
+    prepare_answer(); the loop is bounded by AGENT_LLM_MAX_TOOL_ROUNDS.
+    """
     if allow_provider and prepared.get("llm_available"):
-        reply = sanitize_reply(_provider_reply(prepared["messages"]) or "", lang,
-                               approved_texts=[c["text"] for c in prepared["chunks"]])
-        if reply:
-            return reply
+        messages = list(prepared["messages"])
+        snapshot = prepared.get("snapshot") or prepared.get("chunks") or []
+        approved = [c["text"] for c in snapshot]
+        for _ in range(max(1, settings.agent_llm_max_tool_rounds) + 1):
+            try:
+                message = _provider_reply(messages, tools=TOOL_DEFINITIONS)
+            except TypeError:  # legacy monkeypatched provider without tools
+                message = _provider_reply(messages)
+            if isinstance(message, str):
+                message = {"content": message}
+            if not message:
+                break
+            tool_calls = message.get("tool_calls") or []
+            if not tool_calls:
+                reply = sanitize_reply(message.get("content") or "", lang,
+                                       approved_texts=approved)
+                if reply:
+                    return reply
+                break
+            messages.append({"role": "assistant", "content": message.get("content"),
+                             "tool_calls": tool_calls})
+            for call in tool_calls[:4]:
+                function = call.get("function") or {}
+                try:
+                    args = json.loads(function.get("arguments") or "{}")
+                except (TypeError, ValueError):
+                    args = {}
+                messages.append({
+                    "role": "tool", "tool_call_id": call.get("id") or "tool",
+                    "content": execute_tool(function.get("name") or "", args, snapshot)})
     return prepared.get("fallback")
 
 
