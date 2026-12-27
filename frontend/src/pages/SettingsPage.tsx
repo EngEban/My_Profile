@@ -2,12 +2,14 @@ import { FormEvent, useEffect, useState } from 'react'
 import { Globe2, KeyRound, Save, Settings2, ShieldCheck } from 'lucide-react'
 import QRCode from 'qrcode'
 import { api } from '../api/client'
+import type { AdminMeResponse, MessageResponse, MfaSetupResponse, SettingsInput, SettingsResponse as ApiSettingsResponse } from '../api/generated'
+import { queryKeys, useApiQuery } from '../api/query'
 import { useAuth } from '../auth/AuthContext'
 import { useNavigate } from 'react-router-dom'
 
 type GeneralSettings = { website_title: string; website_description: string; default_language: 'en' | 'ar'; allow_arabic: boolean; footer_text: string }
 type SeoSettings = { title: string; description: string; canonical_url: string }
-type SettingsResponse = { general?: Partial<GeneralSettings>; seo?: Partial<SeoSettings> }
+type SettingsResponse = ApiSettingsResponse
 
 export default function SettingsPage() {
   const { logout } = useAuth()
@@ -15,24 +17,34 @@ export default function SettingsPage() {
   const [general, setGeneral] = useState<GeneralSettings>({ website_title: '', website_description: '', default_language: 'en', allow_arabic: true, footer_text: '' })
   const [seo, setSeo] = useState<SeoSettings>({ title: '', description: '', canonical_url: '' })
   const [password, setPassword] = useState({ current_password: '', new_password: '', confirm: '' })
-  const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
-  const [mfaEnabled, setMfaEnabled] = useState<boolean | null>(null)
+  const [mfaOverride, setMfaOverride] = useState<boolean | null>(null)
   const [mfaSecret, setMfaSecret] = useState('')
   const [mfaUri, setMfaUri] = useState('')
   const [mfaQr, setMfaQr] = useState('')
   const [mfaCode, setMfaCode] = useState('')
   const [mfaPassword, setMfaPassword] = useState('')
   const [mfaBusy, setMfaBusy] = useState(false)
-  useEffect(() => { api.get<{ mfa_enabled?: boolean }>('/auth/me').then(({ data }) => setMfaEnabled(Boolean(data.mfa_enabled))).catch(() => setMfaEnabled(null)) }, [])
-  useEffect(() => { api.get<SettingsResponse>('/admin/settings').then(({ data }) => { if (data.general) setGeneral(current => ({ ...current, ...data.general })); if (data.seo) setSeo(current => ({ ...current, ...data.seo })) }).catch(err => setError(err.message)).finally(() => setLoading(false)) }, [])
-  const saveSettings = async (event: FormEvent) => { event.preventDefault(); setSaving(true); setError(''); setSuccess(''); try { await api.put('/admin/settings', { general, seo }); setSuccess('Website settings saved successfully.') } catch (err) { setError(err instanceof Error ? err.message : 'Unable to save settings') } finally { setSaving(false) } }
-  const changePassword = async (event: FormEvent) => { event.preventDefault(); setError(''); setSuccess(''); if (password.new_password !== password.confirm) { setError('The new password and confirmation do not match.'); return } try { await api.post('/auth/change-password', { current_password: password.current_password, new_password: password.new_password }); await logout(); navigate('/admin/login', { replace: true }) } catch (err) { setError(err instanceof Error ? err.message : 'Unable to change password') } }
-  const mfaSetup = async () => { setMfaBusy(true); setError(''); setSuccess(''); try { const { data } = await api.post<{ secret: string; provisioning_uri: string }>('/auth/mfa/setup'); setMfaSecret(data.secret); setMfaUri(data.provisioning_uri); setMfaQr(await QRCode.toDataURL(data.provisioning_uri, { width: 220, margin: 1 })) } catch (err) { setError(err instanceof Error ? err.message : 'Unable to start MFA setup') } finally { setMfaBusy(false) } }
-  const mfaEnable = async (event: FormEvent) => { event.preventDefault(); setMfaBusy(true); setError(''); try { await api.post('/auth/mfa/enable', { code: mfaCode }); setMfaEnabled(true); setMfaSecret(''); setMfaUri(''); setMfaQr(''); setMfaCode(''); await logout(); navigate('/admin/login', { replace: true }) } catch (err) { setError(err instanceof Error ? err.message : 'Unable to enable MFA') } finally { setMfaBusy(false) } }
-  const mfaDisable = async (event: FormEvent) => { event.preventDefault(); setMfaBusy(true); setError(''); try { await api.post('/auth/mfa/disable', { password: mfaPassword, code: mfaCode }); setMfaEnabled(false); setMfaPassword(''); setMfaCode(''); await logout(); navigate('/admin/login', { replace: true }) } catch (err) { setError(err instanceof Error ? err.message : 'Unable to disable MFA') } finally { setMfaBusy(false) } }
+  const meQuery = useApiQuery<AdminMeResponse>(queryKeys.authMe, '/auth/me', { staleTime: 15_000 })
+  const settingsQuery = useApiQuery<SettingsResponse>(queryKeys.admin('settings'), '/admin/settings', { staleTime: 15_000 })
+  const loading = settingsQuery.isPending
+  const mfaEnabled = mfaOverride ?? (meQuery.data ? Boolean(meQuery.data.mfa_enabled) : null)
+  const initialized = useState(() => ({ done: false }))[0]
+  useEffect(() => {
+    if (!settingsQuery.data || initialized.done) return
+    initialized.done = true
+    const data = settingsQuery.data
+    if (data.general) setGeneral(current => ({ ...current, ...Object.fromEntries(Object.entries(data.general || {}).filter(([, value]) => value !== null)) } as GeneralSettings))
+    if (data.seo) setSeo(current => ({ ...current, ...Object.fromEntries(Object.entries(data.seo || {}).filter(([, value]) => value !== null)) } as SeoSettings))
+  }, [initialized, settingsQuery.data])
+  useEffect(() => { if (settingsQuery.error) setError(current => current || settingsQuery.error.message) }, [settingsQuery.error])
+  const saveSettings = async (event: FormEvent) => { event.preventDefault(); setSaving(true); setError(''); setSuccess(''); try { await api.put<SettingsResponse>('/admin/settings', { general, seo } satisfies SettingsInput); setSuccess('Website settings saved successfully.') } catch (err) { setError(err instanceof Error ? err.message : 'Unable to save settings') } finally { setSaving(false) } }
+  const changePassword = async (event: FormEvent) => { event.preventDefault(); setError(''); setSuccess(''); if (password.new_password !== password.confirm) { setError('The new password and confirmation do not match.'); return } try { await api.post<MessageResponse>('/auth/change-password', { current_password: password.current_password, new_password: password.new_password }); await logout(); navigate('/admin/login', { replace: true }) } catch (err) { setError(err instanceof Error ? err.message : 'Unable to change password') } }
+  const mfaSetup = async () => { setMfaBusy(true); setError(''); setSuccess(''); try { const { data } = await api.post<MfaSetupResponse>('/auth/mfa/setup'); setMfaSecret(data.secret); setMfaUri(data.provisioning_uri); setMfaQr(await QRCode.toDataURL(data.provisioning_uri, { width: 220, margin: 1 })) } catch (err) { setError(err instanceof Error ? err.message : 'Unable to start MFA setup') } finally { setMfaBusy(false) } }
+  const mfaEnable = async (event: FormEvent) => { event.preventDefault(); setMfaBusy(true); setError(''); try { await api.post<MessageResponse>('/auth/mfa/enable', { code: mfaCode }); setMfaOverride(true); setMfaSecret(''); setMfaUri(''); setMfaQr(''); setMfaCode(''); await logout(); navigate('/admin/login', { replace: true }) } catch (err) { setError(err instanceof Error ? err.message : 'Unable to enable MFA') } finally { setMfaBusy(false) } }
+  const mfaDisable = async (event: FormEvent) => { event.preventDefault(); setMfaBusy(true); setError(''); try { await api.post<MessageResponse>('/auth/mfa/disable', { password: mfaPassword, code: mfaCode }); setMfaOverride(false); setMfaPassword(''); setMfaCode(''); await logout(); navigate('/admin/login', { replace: true }) } catch (err) { setError(err instanceof Error ? err.message : 'Unable to disable MFA') } finally { setMfaBusy(false) } }
   if (loading) return <div className="table-loading"><span className="spinner" /> Loading settings…</div>
   return <div className="page-stack"><div className="page-heading"><div><span className="eyebrow">CONFIGURATION</span><h1>Website settings</h1><p>Manage global website details, search appearance and account security.</p></div><div className="profile-page-icon"><Settings2 size={22} /></div></div>
     {error && <div className="alert alert-error">{error}</div>}{success && <div className="alert alert-success">{success}</div>}

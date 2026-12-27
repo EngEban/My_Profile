@@ -1,24 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { ArrowUpRight, Lock, Menu, Moon, Sun, X } from 'lucide-react'
-import { api, safeHref } from '../api/client'
+import { safeHref } from '../api/client'
+import type { NavigationResponse, ProfileResponse, SettingsResponse } from '../api/generated'
+import { queryKeys, useApiQuery } from '../api/query'
 import { useAuth } from '../auth/AuthContext'
 import { Language, SiteContext } from '../site/SiteContext'
 import NotFound from '../pages/NotFound'
 import AgentChat from '../components/AgentChat'
 
-type ProfileSummary = {
-  display_name?: string
-  display_name_ar?: string
-  professional_title?: string
-  professional_title_ar?: string
-  bio?: string
-  bio_ar?: string
-  email?: string
-  social_links?: Array<{ url: string; label?: string; platform?: string }>
-}
-type NavigationPage = { id: number; slug: string; title: string; title_ar?: string; navigation_label?: string; navigation_label_ar?: string; navigation_order?: number }
-type SiteSettings = { general?: { website_title?: string; footer_text?: string; default_language?: Language; allow_arabic?: boolean }; seo?: { title?: string; description?: string; canonical_url?: string } }
+type ProfileSummary = ProfileResponse
+type NavigationPage = NavigationResponse['items'][number] & { id: number; slug: string; title: string; title_ar?: string | null; navigation_label?: string | null; navigation_label_ar?: string | null; navigation_order?: number | null }
+type SiteSettings = SettingsResponse
 
 export default function PublicLayout() {
   const { lang } = useParams()
@@ -29,33 +22,24 @@ export default function PublicLayout() {
   const initialRouteLanguage = useRef(routeLanguage).current
   const [hasSavedLanguagePreference] = useState(() => ['ar', 'en'].includes(localStorage.getItem('portfolio-language') || ''))
   const [storedLanguage, setStoredLanguage] = useState<Language>(() => localStorage.getItem('portfolio-language') === 'ar' ? 'ar' : 'en')
-  const [settingsLoaded, setSettingsLoaded] = useState(false)
   const language: Language = routeLanguage || storedLanguage
   const [theme, setTheme] = useState<'light' | 'dark'>(() => localStorage.getItem('portfolio-theme') === 'dark' ? 'dark' : 'light')
-  const [profile, setProfile] = useState<ProfileSummary>({})
-  const [settings, setSettings] = useState<SiteSettings>({})
-  const [customPages, setCustomPages] = useState<NavigationPage[]>([])
+  const profileQuery = useApiQuery<ProfileSummary>(queryKeys.publicProfile, '/public/profile')
+  const settingsQuery = useApiQuery<SiteSettings>(queryKeys.publicSettings, '/public/settings')
+  const navigationQuery = useApiQuery<NavigationResponse>(queryKeys.navigation, '/public/pages/navigation')
+  const profile = profileQuery.data || {}
+  const settings = settingsQuery.data || {}
+  const customPages = (navigationQuery.data?.items || []) as NavigationPage[]
+  const settingsLoaded = !settingsQuery.isPending
   const [menuOpen, setMenuOpen] = useState(false)
 
   useEffect(() => {
-    let active = true
-    Promise.allSettled([api.get<ProfileSummary>('/public/profile'), api.get<SiteSettings>('/public/settings'), api.get<{ items: NavigationPage[] }>('/public/pages/navigation')]).then(([profileResult, settingsResult, pagesResult]) => {
-      if (!active) return
-      if (profileResult.status === 'fulfilled') setProfile(profileResult.value.data)
-      if (settingsResult.status === 'fulfilled') {
-        const loadedSettings = settingsResult.value.data
-        setSettings(loadedSettings)
-        if (!initialRouteLanguage && !hasSavedLanguagePreference) {
-          const defaultLanguage: Language = loadedSettings.general?.default_language === 'ar' && loadedSettings.general?.allow_arabic !== false ? 'ar' : 'en'
-          setStoredLanguage(defaultLanguage)
-          localStorage.setItem('portfolio-language', defaultLanguage)
-        }
-      }
-      if (pagesResult.status === 'fulfilled') setCustomPages(pagesResult.value.data.items || [])
-      setSettingsLoaded(true)
-    })
-    return () => { active = false }
-  }, [hasSavedLanguagePreference, initialRouteLanguage])
+    const loadedSettings = settingsQuery.data
+    if (!loadedSettings || initialRouteLanguage || hasSavedLanguagePreference) return
+    const defaultLanguage: Language = loadedSettings.general?.default_language === 'ar' && loadedSettings.general?.allow_arabic !== false ? 'ar' : 'en'
+    setStoredLanguage(defaultLanguage)
+    localStorage.setItem('portfolio-language', defaultLanguage)
+  }, [hasSavedLanguagePreference, initialRouteLanguage, settingsQuery.data])
 
   const pathFor = useCallback((path: string) => {
     const clean = path.startsWith('/') ? path : `/${path}`
@@ -107,12 +91,12 @@ export default function PublicLayout() {
     { to: '/skills', label: isArabic ? 'المهارات' : 'Skills' },
   ], [isArabic])
   const dynamicLinks = useMemo(() => customPages.map(page => ({ to: `/pages/${page.slug}`, label: (isArabic ? page.navigation_label_ar : page.navigation_label) || (isArabic ? page.title_ar : page.title) || page.title })), [customPages, isArabic])
-  const socials = profile.social_links || []
+  const socials = (profile.social_links || []) as Array<{ url: string; label?: string; platform?: string }>
   const displayName = isArabic ? (profile.display_name_ar || profile.display_name) : profile.display_name
   const siteTitle = settings.general?.website_title || displayName || 'Personal Portfolio'
   if (lang && lang !== 'ar' && lang !== 'en') return <NotFound />
 
-  return <SiteContext.Provider value={{ language, setLanguage: changeLanguage, pathFor, seoDefaults: settings.seo || {}, siteTitle }}>
+  return <SiteContext.Provider value={{ language, setLanguage: changeLanguage, pathFor, seoDefaults: { title: settings.seo?.title || undefined, description: settings.seo?.description || undefined, canonical_url: settings.seo?.canonical_url || undefined }, siteTitle }}>
     <div className={`public-site ${isArabic ? 'rtl' : ''} ${theme === 'dark' ? 'dark-theme' : ''}`} dir={isArabic ? 'rtl' : 'ltr'}>
       <a className="skip-link" href="#main-content">{isArabic ? 'انتقل إلى المحتوى' : 'Skip to content'}</a>
       <header className="public-header"><div className="public-nav-wrap">

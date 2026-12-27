@@ -13,6 +13,9 @@ from app.services import agent_admin, agent_brain, agent_conversation  # noqa: F
 from app.services.agent_common import enqueue_new_visitor as _enqueue_new_visitor  # noqa: F401
 from app.services.agent_conversation import MessageCommand
 from app.services.notifications import enqueue_owner  # noqa: F401
+from app.schemas.responses import (AgentLeadPageResponse, AgentLeadRecord, AgentMessageResponse,
+    AgentPollResponse, AgentSessionResponse, AgentSessionsResponse, AgentTranscriptResponse,
+    AgentTransitionResponse)
 
 public_router = APIRouter(prefix="/public/agent", tags=["Profile Agent"])
 admin_router = APIRouter(prefix="/admin/agent", tags=["Profile Agent Admin"],
@@ -43,12 +46,12 @@ def _client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
-@public_router.post("/session")
+@public_router.post("/session", response_model=AgentSessionResponse, response_model_exclude_unset=True)
 def start_session(payload: SessionInput, request: Request, db: Session = Depends(get_db)):
     return agent_conversation.start_session(db, payload.language, _client_ip(request))
 
 
-@public_router.post("/message")
+@public_router.post("/message", response_model=AgentMessageResponse, response_model_exclude_unset=True)
 def send_message(payload: MessageInput, request: Request, db: Session = Depends(get_db)):
     command = MessageCommand(session_token=payload.session_token, content=payload.content,
                              channel=payload.channel,
@@ -60,51 +63,51 @@ def send_message(payload: MessageInput, request: Request, db: Session = Depends(
         notify_new_visitor=_enqueue_new_visitor, notify_owner=enqueue_owner)
 
 
-@public_router.get("/messages")
+@public_router.get("/messages", response_model=AgentPollResponse, response_model_exclude_unset=True)
 def poll_messages(after_id: int = 0, limit: int = Query(default=100, ge=1, le=200),
                   x_agent_session: str = Header(default="", alias="X-Agent-Session"),
                   db: Session = Depends(get_db)):
     return agent_conversation.poll_messages(db, x_agent_session, after_id, limit)
 
 
-@admin_router.get("/leads")
+@admin_router.get("/leads", response_model=AgentLeadPageResponse, response_model_exclude_unset=True)
 def list_leads(status: str | None = None, page: int = Query(1, ge=1, le=1000),
                page_size: int = Query(20, ge=1, le=100), db: Session = Depends(get_db)):
     return agent_admin.list_leads(db, status, page, page_size)
 
 
-@admin_router.patch("/leads/{lead_id}")
+@admin_router.patch("/leads/{lead_id}", response_model=AgentLeadRecord, response_model_exclude_unset=True)
 def update_lead(lead_id: int, payload: LeadStatusInput, db: Session = Depends(get_db)):
     return agent_admin.update_lead(db, lead_id, payload.status)
 
 
-@admin_router.get("/sessions")
+@admin_router.get("/sessions", response_model=AgentSessionsResponse, response_model_exclude_unset=True)
 def list_sessions(db: Session = Depends(get_db)):
     return agent_admin.list_sessions(db)
 
 
-@admin_router.get("/sessions/{session_id}/messages")
+@admin_router.get("/sessions/{session_id}/messages", response_model=AgentTranscriptResponse, response_model_exclude_unset=True)
 def session_messages(session_id: int, after_id: int = 0,
                      limit: int = Query(default=100, ge=1, le=200),
                      db: Session = Depends(get_db)):
     return agent_admin.session_messages(db, session_id, after_id, limit)
 
 
-@admin_router.post("/sessions/{session_id}/takeover")
+@admin_router.post("/sessions/{session_id}/takeover", response_model=AgentTransitionResponse, response_model_exclude_unset=True)
 def takeover(session_id: int, db: Session = Depends(get_db)):
     return agent_admin.takeover(db, session_id)
 
 
-@admin_router.post("/sessions/{session_id}/reply")
+@admin_router.post("/sessions/{session_id}/reply", response_model=AgentTransitionResponse, response_model_exclude_unset=True)
 def owner_reply(session_id: int, payload: OwnerReplyInput, db: Session = Depends(get_db)):
     return agent_admin.owner_reply(db, session_id, payload.content)
 
 
-@admin_router.post("/sessions/{session_id}/release")
+@admin_router.post("/sessions/{session_id}/release", response_model=AgentTransitionResponse, response_model_exclude_unset=True)
 def release(session_id: int, db: Session = Depends(get_db)):
     return agent_admin.release(db, session_id)
 
 
-@admin_router.post("/sessions/{session_id}/close")
+@admin_router.post("/sessions/{session_id}/close", response_model=AgentTransitionResponse, response_model_exclude_unset=True)
 def close(session_id: int, db: Session = Depends(get_db)):
     return agent_admin.close(db, session_id)

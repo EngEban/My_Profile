@@ -6,6 +6,7 @@ from app.models import Profile, Project, ResearchItem, Article, Skill, Experienc
 from app.schemas.content import ContactInput
 from app.core.config import settings as app_settings
 from app.services.content import serialize_public, serialize_public_many, public_settings, escape_like, rate_limit_exceeded, record_rate_limit_hit, published
+from app.schemas.responses import ContentRecordResponse, MessageResponse, NavigationResponse, ProfileResponse, PublicPageResponse, SettingsResponse
 import hmac
 import hashlib
 
@@ -67,70 +68,70 @@ def published_detail(db: Session, model, slug: str):
     return serialize_public(row, db, detail=True)
 
 
-@router.get("/profile")
+@router.get("/profile", response_model=ProfileResponse, response_model_exclude_unset=True)
 def profile(db: Session = Depends(get_db)):
     row = db.query(Profile).first()
     return serialize_public(row, db, detail=True) if row else {}
 
-@router.get("/projects")
+@router.get("/projects", response_model=PublicPageResponse, response_model_exclude_unset=True)
 def projects(search: str | None = Query(default=None, max_length=120), category: str | None = Query(default=None, max_length=120), featured: bool | None = None,
             page: int = Query(1, ge=1, le=1000), page_size: int = Query(12, ge=1, le=50), db: Session = Depends(get_db)):
     return published_list(db, Project, search, category, featured, page, page_size)
 
-@router.get("/projects/{slug}")
+@router.get("/projects/{slug}", response_model=ContentRecordResponse, response_model_exclude_unset=True)
 def project(slug: str, db: Session = Depends(get_db)):
     return published_detail(db, Project, slug)
 
-@router.get("/research")
+@router.get("/research", response_model=PublicPageResponse, response_model_exclude_unset=True)
 def research(search: str | None = Query(default=None, max_length=120), category: str | None = Query(default=None, max_length=120), featured: bool | None = None,
             page: int = Query(1, ge=1, le=1000), page_size: int = Query(12, ge=1, le=50), db: Session = Depends(get_db)):
     return published_list(db, ResearchItem, search, category, featured, page, page_size)
 
-@router.get("/research/{slug}")
+@router.get("/research/{slug}", response_model=ContentRecordResponse, response_model_exclude_unset=True)
 def research_detail(slug: str, db: Session = Depends(get_db)):
     return published_detail(db, ResearchItem, slug)
 
-@router.get("/articles")
+@router.get("/articles", response_model=PublicPageResponse, response_model_exclude_unset=True)
 def articles(search: str | None = Query(default=None, max_length=120), category: str | None = Query(default=None, max_length=120), featured: bool | None = None,
             page: int = Query(1, ge=1, le=1000), page_size: int = Query(12, ge=1, le=50), db: Session = Depends(get_db)):
     return published_list(db, Article, search, category, featured, page, page_size)
 
-@router.get("/articles/{slug}")
+@router.get("/articles/{slug}", response_model=ContentRecordResponse, response_model_exclude_unset=True)
 def article(slug: str, db: Session = Depends(get_db)):
     return published_detail(db, Article, slug)
 
-@router.get("/skills")
+@router.get("/skills", response_model=PublicPageResponse, response_model_exclude_unset=True)
 def skills(page: int = Query(1, ge=1, le=1000), page_size: int = Query(50, ge=1, le=100), db: Session = Depends(get_db)):
     return published_list(db, Skill, page=page, page_size=page_size)
 
-@router.get("/experiences")
+@router.get("/experiences", response_model=PublicPageResponse, response_model_exclude_unset=True)
 def experiences(page: int = Query(1, ge=1, le=1000), page_size: int = Query(50, ge=1, le=100), db: Session = Depends(get_db)):
     return published_list(db, Experience, page=page, page_size=page_size)
 
-@router.get("/education")
+@router.get("/education", response_model=PublicPageResponse, response_model_exclude_unset=True)
 def education(page: int = Query(1, ge=1, le=1000), page_size: int = Query(50, ge=1, le=100), db: Session = Depends(get_db)):
     return published_list(db, Education, page=page, page_size=page_size)
 
-@router.get("/certifications")
+@router.get("/certifications", response_model=PublicPageResponse, response_model_exclude_unset=True)
 def certifications(page: int = Query(1, ge=1, le=1000), page_size: int = Query(50, ge=1, le=100), db: Session = Depends(get_db)):
     return published_list(db, Certification, page=page, page_size=page_size)
 
-@router.get("/pages/navigation")
+@router.get("/pages/navigation", response_model=NavigationResponse, response_model_exclude_unset=True)
 def page_navigation(db: Session = Depends(get_db)):
     rows = published(db.query(CustomPage), CustomPage).filter(
         CustomPage.show_in_navigation.is_(True)
     ).order_by(CustomPage.navigation_order.asc(), CustomPage.title.asc()).all()
     return {"items": serialize_public_many(rows, db, detail=False), "total": len(rows)}
 
-@router.get("/pages/{slug}")
+@router.get("/pages/{slug}", response_model=ContentRecordResponse, response_model_exclude_unset=True)
 def custom_page(slug: str, db: Session = Depends(get_db)):
     return published_detail(db, CustomPage, slug)
 
-@router.get("/settings")
+@router.get("/settings", response_model=SettingsResponse, response_model_exclude_unset=True)
 def settings(db: Session = Depends(get_db)):
     return public_settings(db.query(WebsiteSetting).all())
 
-@router.post("/contact")
+@router.post("/contact", response_model=MessageResponse, response_model_exclude_unset=True)
 def contact(payload: ContactInput, request: Request, db: Session = Depends(get_db)):
     # Honeypot fields are invisible to ordinary visitors. Silently accept bot submissions.
     if payload.website.strip():

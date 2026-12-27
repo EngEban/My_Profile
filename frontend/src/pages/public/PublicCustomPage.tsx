@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { ArrowLeft } from 'lucide-react'
-import { api, ApiError, type PublicItem } from '../../api/client'
+import { type PublicItem } from '../../api/client'
+import { queryKeys, useApiQuery } from '../../api/query'
 import { localized, useSite } from '../../site/SiteContext'
 import { useSeo } from '../../hooks/useSeo'
 import { PageBlocks, type CustomPageBlock } from '../PageBlocks'
@@ -15,18 +15,10 @@ export default function PublicCustomPage() {
   const { slug = '' } = useParams()
   const { language, pathFor } = useSite()
   const ar = language === 'ar'
-  const [page, setPage] = useState<CustomPageData | null>(null)
-  const [error, setError] = useState<ApiError | null>(null)
-  const load = useCallback(async () => {
-    setPage(null); setError(null)
-    try {
-      const response = await api.get<CustomPageData>(`/public/pages/${encodeURIComponent(slug)}`)
-      setPage(response.data)
-    } catch (err) {
-      setError(err instanceof ApiError ? err : new ApiError(err instanceof Error ? err.message : 'Request failed'))
-    }
-  }, [slug])
-  useEffect(() => { void load() }, [load])
+  const pageQuery = useApiQuery<CustomPageData>(queryKeys.publicDetail('pages', slug), `/public/pages/${encodeURIComponent(slug)}`)
+  const page = pageQuery.data || null
+  const error = pageQuery.error
+  const load = () => pageQuery.refetch()
   useSeo({
     title: page ? page.seo_title || localized(page as Record<string, unknown>, 'title', language) : '',
     description: page ? page.seo_description || localized(page as Record<string, unknown>, 'excerpt', language) : '',

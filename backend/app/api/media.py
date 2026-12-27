@@ -9,6 +9,7 @@ from app.db.session import get_db
 from app.models import AdminUser, MediaAsset, Profile, Project, ResearchItem, Article, CustomPage
 from app.schemas.content import MediaAltTextInput
 from app.services.content import serialize, log_activity
+from app.schemas.responses import MediaRecordResponse, MessageResponse
 
 router = APIRouter(prefix="/admin/media", tags=["Media Library"], dependencies=[Depends(get_current_admin)])
 
@@ -95,7 +96,7 @@ ALLOWED = {
 }
 
 
-@router.post("/upload")
+@router.post("/upload", response_model=MediaRecordResponse, response_model_exclude_unset=True)
 def upload_media(file: UploadFile = File(...), db: Session = Depends(get_db), admin: AdminUser = Depends(get_current_admin)):
     original = Path(file.filename or "upload").name
     ext = Path(original).suffix.lower()
@@ -152,7 +153,7 @@ def upload_media(file: UploadFile = File(...), db: Session = Depends(get_db), ad
     return serialize(media, db, False)
 
 
-@router.patch("/{media_id}")
+@router.patch("/{media_id}", response_model=MediaRecordResponse, response_model_exclude_unset=True)
 def update_media_alt_text(media_id: int, payload: MediaAltTextInput, db: Session = Depends(get_db), admin: AdminUser = Depends(get_current_admin)):
     media = db.get(MediaAsset, media_id)
     if not media:
@@ -164,7 +165,7 @@ def update_media_alt_text(media_id: int, payload: MediaAltTextInput, db: Session
     return serialize(media, db, False)
 
 
-@router.delete("/{media_id}")
+@router.delete("/{media_id}", response_model=MessageResponse, response_model_exclude_unset=True)
 def delete_media(media_id: int, db: Session = Depends(get_db)):
     media = db.get(MediaAsset, media_id)
     if not media:

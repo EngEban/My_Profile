@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { ArrowUpRight, ChevronLeft, ChevronRight, Search } from 'lucide-react'
 import { Link } from 'react-router-dom'
-import { api, mediaUrl, type PageResult, type PublicItem } from '../../api/client'
+import { mediaUrl, type PublicItem } from '../../api/client'
+import type { PublicPageResponse } from '../../api/generated'
+import { queryKeys, useApiQuery } from '../../api/query'
 import { localized, useSite } from '../../site/SiteContext'
 import { useSeo } from '../../hooks/useSeo'
 
@@ -16,36 +18,22 @@ const PAGE_SIZE = 12
 export default function PublicCollection({ kind }: { kind: Kind }) {
   const { language, pathFor } = useSite()
   const ar = language === 'ar'
-  const [items, setItems] = useState<PublicItem[]>([])
-  const [total, setTotal] = useState(0)
-  const [availableCategories, setAvailableCategories] = useState<string[]>([])
   const [search, setSearch] = useState('')
+  const [debouncedSearch, setDebouncedSearch] = useState('')
   const [category, setCategory] = useState('')
   const [page, setPage] = useState(1)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
-  const load = useCallback(async (signal?: AbortSignal) => {
-    setLoading(true)
-    setError('')
-    try {
-      const { data } = await api.get<PageResult<PublicItem>>(`/public/${kind}`, {
-        params: { page, page_size: PAGE_SIZE, search: search.trim() || undefined, category: category || undefined },
-        signal,
-      })
-      setItems(data.items || [])
-      setTotal(data.total || 0)
-      setAvailableCategories(data.categories || [])
-    } catch (err) {
-      if ((err as { code?: string })?.code === 'ERR_CANCELED') return
-      setError(err instanceof Error ? err.message : (ar ? 'تعذر تحميل المحتوى.' : 'Unable to load content.'))
-      setItems([])
-      setTotal(0)
-      setAvailableCategories([])
-    } finally {
-      setLoading(false)
-    }
-  }, [ar, category, kind, page, search])
-  useEffect(() => { const controller = new AbortController(); const timer = setTimeout(() => void load(controller.signal), search ? 300 : 0); return () => { clearTimeout(timer); controller.abort() } }, [load, search])
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(search.trim()), search ? 300 : 0)
+    return () => clearTimeout(timer)
+  }, [search])
+  const params = { page, page_size: PAGE_SIZE, search: debouncedSearch || undefined, category: category || undefined }
+  const collectionQuery = useApiQuery<PublicPageResponse>(queryKeys.publicList(kind, params), `/public/${kind}`, { params, placeholderData: previous => previous })
+  const items = (collectionQuery.data?.items || []) as PublicItem[]
+  const total = collectionQuery.data?.total || 0
+  const availableCategories = collectionQuery.data?.categories || []
+  const loading = collectionQuery.isPending
+  const error = collectionQuery.error?.message || ''
+  const load = () => collectionQuery.refetch()
   const categories = useMemo(() => availableCategories, [availableCategories])
   const meta = copy[kind]
   useSeo({ title: ar ? meta.arTitle : meta.title, description: ar ? meta.arSubtitle : meta.subtitle })

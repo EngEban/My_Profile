@@ -3,10 +3,12 @@ import { Check, Eye, EyeOff, FileText, ImagePlus, Save, X } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import rehypeHighlight from 'rehype-highlight'
-import { api, fieldErrorsFromError, mediaUrl, type FieldErrors, type PageResult } from '../api/client'
+import { fieldErrorsFromError, mediaUrl, type FieldErrors } from '../api/client'
+import type { MediaPageResponse, MediaRecordResponse } from '../api/generated'
+import { queryKeys, useApiQuery } from '../api/query'
 import type { FieldDefinition } from '../pages/resourceConfig'
 
-type Media = { id: number; filename: string; url: string; mime_type: string }
+type Media = MediaRecordResponse
 type FormValue = string | number | boolean | number[]
 type FormState = Record<string, FormValue>
 type Props = {
@@ -24,7 +26,8 @@ function toText(value: FormValue | undefined): string {
 
 export default function ContentEditor({ title, fields, initial, onClose, onSave, saving }: Props) {
   const [form, setForm] = useState<FormState>({})
-  const [media, setMedia] = useState<Media[]>([])
+  const mediaQuery = useApiQuery<MediaPageResponse>(queryKeys.admin('media', { page_size: 200 }), '/admin/media', { params: { page_size: 200 }, staleTime: 15_000 })
+  const media = mediaQuery.data?.items || []
   const [preview, setPreview] = useState<Record<string, boolean>>({})
   const [formError, setFormError] = useState('')
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
@@ -62,7 +65,6 @@ export default function ContentEditor({ title, fields, initial, onClose, onSave,
       }
     })
     setForm(defaults); initialSnapshot.current = JSON.stringify(defaults)
-    api.get<PageResult<Media>>('/admin/media?page_size=200').then(({ data }) => setMedia(data.items || [])).catch(() => setMedia([]))
   }, [fields, initial])
 
   const update = (key: string, value: FormValue) => { setForm(current => ({ ...current, [key]: value })); setFieldErrors(current => ({ ...current, [key]: '' })) }

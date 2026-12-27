@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useState } from 'react'
 import { History, RotateCcw, X } from 'lucide-react'
-import { api, type PageResult } from '../api/client'
+import { api } from '../api/client'
+import type { ContentRecordResponse, RevisionPageResponse, RevisionRecord } from '../api/generated'
+import { queryKeys, useApiQuery } from '../api/query'
 
-type Revision = { id: number; entity_type: string; entity_id: number; action: string; created_at?: string | null }
+type Revision = RevisionRecord
 
 export default function RevisionHistory({ entityType, entityId, title, onClose, onRestored }: {
   entityType: string
@@ -11,30 +13,20 @@ export default function RevisionHistory({ entityType, entityId, title, onClose, 
   onClose: () => void
   onRestored: () => void
 }) {
-  const [items, setItems] = useState<Revision[]>([])
-  const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
-  const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const pageSize = 10
-  const load = useCallback(async () => {
-    setLoading(true); setError('')
-    try {
-      const { data } = await api.get<PageResult<Revision>>('/admin/revisions', {
-        params: { entity_type: entityType, entity_id: entityId, page, page_size: pageSize },
-      })
-      setItems(data.items || []); setTotal(data.total || 0)
-    } catch (err) { setError(err instanceof Error ? err.message : 'Unable to load revision history') }
-    finally { setLoading(false) }
-  }, [entityType, entityId, page])
-  useEffect(() => { void load() }, [load])
-
+  const revisionsQuery = useApiQuery<RevisionPageResponse>(queryKeys.revisions(entityType, entityId, page), '/admin/revisions', { params: { entity_type: entityType, entity_id: entityId, page, page_size: pageSize }, staleTime: 10_000, placeholderData: previous => previous })
+  const items = revisionsQuery.data?.items || []
+  const total = revisionsQuery.data?.total || 0
+  const loading = revisionsQuery.isPending
+  const load = () => revisionsQuery.refetch()
   const restore = async (revision: Revision) => {
     if (!window.confirm(`Restore revision #${revision.id} (${revision.action})? The current version is kept in history.`)) return
     setError(''); setNotice('')
     try {
-      await api.post(`/admin/revisions/${revision.id}/restore`)
+      await api.post<ContentRecordResponse>(`/admin/revisions/${revision.id}/restore`)
       setNotice(`Revision #${revision.id} restored.`)
       onRestored(); await load()
     } catch (err) { setError(err instanceof Error ? err.message : 'Unable to restore revision') }
@@ -44,7 +36,7 @@ export default function RevisionHistory({ entityType, entityId, title, onClose, 
     <div className="message-modal" role="dialog" aria-modal="true" aria-label={`Revision history for ${title}`}>
       <div className="message-modal-head"><div><span className="eyebrow"><History size={13} /> REVISION HISTORY</span><h2>{title}</h2></div>
         <button className="icon-button" aria-label="Close revision history" onClick={onClose}><X size={19} /></button></div>
-      {error && <div className="alert alert-error">{error}</div>}
+      {(error || revisionsQuery.error?.message) && <div className="alert alert-error">{error || revisionsQuery.error?.message}</div>}
       {notice && <div className="alert alert-success">{notice}</div>}
       {loading ? <div className="table-loading"><span className="spinner" /> Loading revisions…</div>
         : items.length ? <div className="message-list">{items.map(revision => <div className="message-row" key={revision.id}>
