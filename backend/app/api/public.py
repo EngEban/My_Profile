@@ -157,7 +157,8 @@ def contact(payload: ContactInput, request: Request, db: Session = Depends(get_d
         message=payload.message.strip(), ip_hash=ip_hash, status="unread",
     )
     db.add(message)
+    db.flush()
+    from app.services.notifications import enqueue_new_contact_message
+    enqueue_new_contact_message(db, message.name, message.email, message.subject, message.message)
     db.commit()
-    from app.services.notifications import notify_new_contact_message
-    notify_new_contact_message(message.name, message.email, message.subject, message.message)
     return {"message": "Your message has been received"}

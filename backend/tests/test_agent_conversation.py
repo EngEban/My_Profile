@@ -66,7 +66,7 @@ def _msg(client, token, content):
 def test_owner_takeover_end_to_end(client, monkeypatch):
     sent = []
     import app.api.agent as agent_api
-    monkeypatch.setattr(agent_api, "notify_owner", lambda s, b: sent.append(s) or True)
+    monkeypatch.setattr(agent_api, "enqueue_owner", lambda db, s, b: sent.append(s) or True)
     data = _session(client)
     token = data["session_token"]
     assert data["greeting_message_id"] > 0

@@ -47,7 +47,8 @@ def test_greeting_declares_ai_assistant():
 def test_owner_notified_when_client_starts_talking(monkeypatch):
     sent = []
     import app.api.agent as agent_api
-    monkeypatch.setattr(agent_api, "notify_owner", lambda s, b: sent.append(s) or True)
+    monkeypatch.setattr(agent_api, "_enqueue_new_visitor", lambda db, s, b: sent.append(s) or True)
+    monkeypatch.setattr(agent_api, "enqueue_owner", lambda db, s, b: sent.append(s) or True)
     with TestClient(app) as client:
         token = _session(client)["session_token"]
         _msg(client, token, "مرحباً")
@@ -85,7 +86,8 @@ def test_forbidden_topic_and_commitment_guardrails(monkeypatch):
 def test_full_intake_creates_classified_lead(monkeypatch):
     sent = []
     import app.api.agent as agent_api
-    monkeypatch.setattr(agent_api, "notify_owner", lambda s, b: sent.append(s) or True)
+    monkeypatch.setattr(agent_api, "_enqueue_new_visitor", lambda db, s, b: sent.append(s) or True)
+    monkeypatch.setattr(agent_api, "enqueue_owner", lambda db, s, b: sent.append(s) or True)
     with TestClient(app) as client:
         token = _session(client)["session_token"]
         assert "اسمك" in _msg(client, token, "بدي أطلب مشروع ذكاء اصطناعي عاجل")["reply"]

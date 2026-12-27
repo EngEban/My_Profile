@@ -60,13 +60,25 @@ def totp_code(secret: str, at: float | None = None, step: int = 30, digits: int 
     return str(value % (10 ** digits)).zfill(digits)
 
 
-def verify_totp(secret: str, code: str, window: int = 1) -> bool:
+def verify_totp_step(secret: str, code: str, window: int = 1,
+                     last_used_step: int | None = None) -> int | None:
+    """Return the matched TOTP step, rejecting replay of a used step."""
     code = (code or "").strip().replace(" ", "")
     if not code.isdigit() or len(code) != 6:
-        return False
+        return None
     now = time.time()
-    return any(hmac.compare_digest(totp_code(secret, now + offset * 30), code)
-               for offset in range(-window, window + 1))
+    for offset in range(-window, window + 1):
+        at = now + offset * 30
+        step = int(at // 30)
+        if last_used_step is not None and step <= last_used_step:
+            continue
+        if hmac.compare_digest(totp_code(secret, at), code):
+            return step
+    return None
+
+
+def verify_totp(secret: str, code: str, window: int = 1) -> bool:
+    return verify_totp_step(secret, code, window=window) is not None
 
 
 def provisioning_uri(secret: str, account: str, issuer: str = "Portfolio CMS") -> str:

@@ -266,12 +266,15 @@ def rate_limit_exceeded(db: Session, scope: str, key_hash: str, limit: int, wind
     return count >= limit
 
 
-def record_rate_limit_hit(db: Session, scope: str, key_hash: str, window_seconds: int) -> None:
+def record_rate_limit_hit(db: Session, scope: str, key_hash: str, window_seconds: int, *, commit: bool = True) -> None:
     from datetime import datetime, timedelta, timezone
     cutoff = datetime.now(timezone.utc) - timedelta(seconds=max(window_seconds * 2, 3600))
     db.query(RateLimitHit).filter(RateLimitHit.created_at < cutoff).delete(synchronize_session=False)
     db.add(RateLimitHit(scope=scope, key_hash=key_hash))
-    db.commit()
+    if commit:
+        db.commit()
+    else:
+        db.flush()
 
 
 def reset_rate_limit(db: Session, scope: str, key_hash: str) -> None:

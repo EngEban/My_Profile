@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 import logging
 from uuid import uuid4
@@ -50,7 +51,30 @@ async def lifespan(app: FastAPI):
             db.close()
     except Exception:
         logger.exception("Retention cleanup failed")
-    yield
+    # Notification outbox worker: sends queued email outside public requests.
+    async def _outbox_worker():
+        from app.services.notifications import process_outbox_once
+        while True:
+            try:
+                db = SessionLocal()
+                try:
+                    await asyncio.to_thread(process_outbox_once, db)
+                finally:
+                    db.close()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("Notification outbox worker failed")
+            await asyncio.sleep(settings.notification_outbox_poll_seconds)
+    worker = asyncio.create_task(_outbox_worker())
+    try:
+        yield
+    finally:
+        worker.cancel()
+        try:
+            await worker
+        except asyncio.CancelledError:
+            pass
 
 
 _docs_enabled = settings.environment in {"development", "test"}
