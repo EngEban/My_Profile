@@ -4,7 +4,9 @@ Persona, retrieval, and prompt/guardrail code live in focused modules.
 Provider completion stays here so existing monkeypatch points
 (``agent_brain._provider_reply`` / ``prepare_answer``) keep working.
 """
+import http.client
 import json
+import time
 import urllib.error
 import urllib.request
 
@@ -21,7 +23,8 @@ from app.services.agent_tools import TOOL_DEFINITIONS, execute_tool
 from app.services.agent_text import is_forbidden
 
 
-def _provider_chat(messages: list[dict], tools: list[dict] | None = None) -> dict | None:
+def _provider_chat(messages: list[dict], tools: list[dict] | None = None,
+                   timeout: float | None = None) -> dict | None:
     """One OpenAI-compatible chat call; returns the assistant message dict."""
     if not settings.agent_llm_enabled:
         return None
@@ -44,20 +47,27 @@ def _provider_chat(messages: list[dict], tools: list[dict] | None = None) -> dic
         method="POST",
     )
     try:
-        with urllib.request.urlopen(request, timeout=settings.agent_llm_timeout_seconds) as response:
+        with urllib.request.urlopen(
+                request,
+                timeout=settings.agent_llm_timeout_seconds if timeout is None else timeout) as response:
             data = json.loads(response.read().decode("utf-8"))
         message = data["choices"][0]["message"]
         return message if isinstance(message, dict) else None
-    except (urllib.error.URLError, TimeoutError, KeyError, IndexError, TypeError, ValueError):
+    except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException,
+                KeyError, IndexError, TypeError, ValueError):
         return None
 
 
-def _provider_reply(messages: list[dict], tools: list[dict] | None = None):
+def _provider_reply(messages: list[dict], tools: list[dict] | None = None,
+                    timeout: float | None = None):
     """Backwards-compatible provider entry point (monkeypatch point).
 
     Returns the assistant message dict when tools are offered, else text.
     """
-    message = _provider_chat(messages, tools=tools)
+    try:
+        message = _provider_chat(messages, tools=tools, timeout=timeout)
+    except TypeError:  # legacy monkeypatched provider without timeout
+        message = _provider_chat(messages, tools=tools)
     if tools:
         return message
     content = (message or {}).get("content")
@@ -100,21 +110,39 @@ def prepare_answer(db, text: str, lang: str, history: list[dict] | None = None) 
                                   and settings.agent_llm_model)}
 
 
-def complete_prepared(prepared: dict, lang: str, *, allow_provider: bool = True) -> str | None:
-    """Call the provider (no DB access) or return the deterministic fallback.
+def complete_prepared(prepared: dict, lang: str, *, allow_provider: bool = True,
+                      reserve_provider_call=None) -> str | None:
+    """Call the provider or return the deterministic fallback.
 
     Read-only tools run against the approved-knowledge snapshot captured in
-    prepare_answer(); the loop is bounded by AGENT_LLM_MAX_TOOL_ROUNDS.
+    prepare_answer(). One total deadline covers the whole tool loop, and
+    reserve_provider_call (when given) is charged before every provider
+    request, not once per turn.
     """
     if allow_provider and prepared.get("llm_available"):
+        deadline = time.monotonic() + settings.agent_llm_timeout_seconds
         messages = list(prepared["messages"])
         snapshot = prepared.get("snapshot") or prepared.get("chunks") or []
         approved = [c["text"] for c in snapshot]
         for _ in range(max(1, settings.agent_llm_max_tool_rounds) + 1):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            if reserve_provider_call is not None and not reserve_provider_call():
+                break
             try:
-                message = _provider_reply(messages, tools=TOOL_DEFINITIONS)
-            except TypeError:  # legacy monkeypatched provider without tools
-                message = _provider_reply(messages)
+                try:
+                    message = _provider_reply(messages, tools=TOOL_DEFINITIONS,
+                                              timeout=remaining)
+                except TypeError:  # legacy monkeypatched provider signature
+                    try:
+                        message = _provider_reply(messages, tools=TOOL_DEFINITIONS)
+                    except TypeError:
+                        message = _provider_reply(messages)
+            except Exception:
+                # Any provider failure falls back deterministically; it must
+                # never break or block the conversation.
+                break
             if isinstance(message, str):
                 message = {"content": message}
             if not message:
