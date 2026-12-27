@@ -196,6 +196,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
+      # The stack runs over plain http://localhost, which production config
+      # validation rightly rejects (COOKIE_SECURE/PUBLIC_SITE_URL https).
+      ENVIRONMENT: development
       POSTGRES_PASSWORD: ci-throwaway-postgres-password
       SECRET_KEY: ci-throwaway-secret-key-not-used-for-deployment-123456789
       CORS_ORIGINS: http://localhost:8080
@@ -212,7 +215,13 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - name: Start the full Compose stack
-        run: docker compose up -d --build --wait --wait-timeout 300
+        run: |
+          if ! docker compose up -d --build --wait --wait-timeout 300; then
+            docker compose ps -a
+            diag=$(docker compose logs --tail=60 backend db frontend 2>&1 | tail -c 3000 | tr '\n' ' ' | cut -c1-3000)
+            echo "::error::compose stack failed to start. $diag"
+            exit 1
+          fi
       - name: Check headers, feeds, agent session and spoofed forwarded IP
         run: |
           python3 - <<'PY'
