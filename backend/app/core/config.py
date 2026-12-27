@@ -1,18 +1,20 @@
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import urlparse
 from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+DEFAULT_SECRET = "CHANGE-ME-TO-A-LONG-RANDOM-SECRET-KEY"
+ENVIRONMENTS = {"development", "test", "staging", "production"}
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
-
     app_name: str = "Personal Portfolio CMS API"
     environment: str = "development"
     api_v1_prefix: str = "/api/v1"
     database_url: str = "sqlite:///./portfolio.db"
-    secret_key: str = "CHANGE-ME-TO-A-LONG-RANDOM-SECRET-KEY"
-    access_token_expire_minutes: int = 60 * 8
+    secret_key: str = DEFAULT_SECRET
+    access_token_expire_minutes: int = 60 * 4
     cookie_secure: bool = False
     cookie_samesite: str = "lax"
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8080"
@@ -21,30 +23,79 @@ class Settings(BaseSettings):
     admin_email: str | None = None
     admin_password: str | None = None
     public_site_url: str = "http://localhost:8080"
+    trusted_proxy_ips: str = "127.0.0.1,::1"
+    contact_retention_days: int = 365
+    activity_retention_days: int = 365
 
-    @field_validator("secret_key")
+    @field_validator("environment")
     @classmethod
-    def validate_secret_key(cls, value: str) -> str:
-        if len(value) < 32 and value != "CHANGE-ME-TO-A-LONG-RANDOM-SECRET-KEY":
-            raise ValueError("SECRET_KEY must be at least 32 characters")
+    def validate_environment(cls, value: str) -> str:
+        value = value.strip().lower()
+        if value not in ENVIRONMENTS:
+            raise ValueError(f"ENVIRONMENT must be one of {sorted(ENVIRONMENTS)}")
+        return value
+
+    @field_validator("cookie_samesite")
+    @classmethod
+    def validate_samesite(cls, value: str) -> str:
+        value = value.strip().lower()
+        if value not in {"lax", "strict", "none"}:
+            raise ValueError("COOKIE_SAMESITE must be lax, strict or none")
+        return value
+
+    @field_validator("access_token_expire_minutes")
+    @classmethod
+    def validate_expiry(cls, value: int) -> int:
+        if not 5 <= value <= 60 * 12:
+            raise ValueError("ACCESS_TOKEN_EXPIRE_MINUTES must be between 5 and 720")
+        return value
+
+    @field_validator("max_upload_size_mb", "contact_retention_days", "activity_retention_days")
+    @classmethod
+    def validate_positive(cls, value: int) -> int:
+        if value <= 0:
+            raise ValueError("Value must be positive")
+        return value
+
+    @field_validator("public_site_url")
+    @classmethod
+    def validate_public_url(cls, value: str) -> str:
+        parsed = urlparse(value.strip())
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise ValueError("PUBLIC_SITE_URL must be an absolute http(s) URL")
+        return value.strip().rstrip("/")
+
+    @field_validator("admin_password")
+    @classmethod
+    def validate_admin_password(cls, value: str | None) -> str | None:
+        if value is not None and len(value) < 12:
+            raise ValueError("ADMIN_PASSWORD must be at least 12 characters")
         return value
 
     @model_validator(mode="after")
-    def validate_production_secrets(self):
-        if self.environment.lower() == "production":
-            if self.secret_key == "CHANGE-ME-TO-A-LONG-RANDOM-SECRET-KEY" or self.secret_key.startswith("replace-with"):
-                raise ValueError("Set a unique SECRET_KEY before running in production")
-            if len(self.secret_key) < 32:
-                raise ValueError("SECRET_KEY must be at least 32 characters in production")
+    def validate_deployment(self):
+        if self.cookie_samesite == "none" and not self.cookie_secure:
+            raise ValueError("COOKIE_SECURE must be true when COOKIE_SAMESITE=none")
+        if "*" in self.cors_origin_list and self.environment not in {"development", "test"}:
+            raise ValueError("CORS_ORIGINS cannot contain a wildcard outside development")
+        for origin in self.cors_origin_list:
+            parsed = urlparse(origin)
+            if origin != "*" and (parsed.scheme not in {"http", "https"} or not parsed.netloc):
+                raise ValueError("Each CORS origin must be an absolute http(s) URL")
+        if self.environment in {"staging", "production"}:
+            if self.secret_key == DEFAULT_SECRET or self.secret_key.startswith("replace-with") or len(self.secret_key) < 32:
+                raise ValueError("Set a unique SECRET_KEY of at least 32 characters outside development")
             if not self.cookie_secure:
-                raise ValueError("COOKIE_SECURE must be true in production. Use HTTPS for admin sessions.")
-            if "*" in self.cors_origin_list:
-                raise ValueError("CORS_ORIGINS cannot contain a wildcard in production")
+                raise ValueError("COOKIE_SECURE must be true outside development. Use HTTPS for admin sessions.")
+            if urlparse(self.public_site_url).scheme != "https":
+                raise ValueError("PUBLIC_SITE_URL must use https outside development")
+        elif self.secret_key != DEFAULT_SECRET and len(self.secret_key) < 32:
+            raise ValueError("SECRET_KEY must be at least 32 characters")
         return self
 
     @property
     def cors_origin_list(self) -> list[str]:
-        return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
 
     @property
     def upload_path(self) -> Path:
@@ -52,10 +103,8 @@ class Settings(BaseSettings):
         path.mkdir(parents=True, exist_ok=True)
         return path
 
-
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
-
 
 settings = get_settings()

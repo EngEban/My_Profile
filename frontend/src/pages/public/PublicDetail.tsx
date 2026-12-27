@@ -4,7 +4,7 @@ import { Link, useParams } from 'react-router-dom'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import rehypeHighlight from 'rehype-highlight'
-import { api, ApiError, mediaUrl, type PublicItem } from '../../api/client'
+import { api, ApiError, mediaUrl, type PublicItem, safeHref } from '../../api/client'
 import { localized, useSite } from '../../site/SiteContext'
 import { useSeo } from '../../hooks/useSeo'
 
@@ -33,7 +33,7 @@ export default function PublicDetail({ kind }: { kind: Kind }) {
   const [error, setError] = useState<ApiError | null>(null)
   const load = useCallback(async () => {
     setItem(null); setError(null)
-    try { const { data } = await api.get<DetailItem>(`/public/${kind}/${slug}`); setItem(data) }
+    try { const { data } = await api.get<DetailItem>(`/public/${kind}/${encodeURIComponent(slug)}`); setItem(data) }
     catch (err) { setError(err instanceof ApiError ? err : new ApiError(err instanceof Error ? err.message : 'Request failed')) }
   }, [kind, slug])
   useEffect(() => { void load() }, [load])
@@ -78,8 +78,8 @@ export default function PublicDetail({ kind }: { kind: Kind }) {
           </div>
         )}
         {item.technologies?.length ? <div className="detail-side-block"><span className="eyebrow">{ar ? 'التقنيات' : 'TECHNOLOGIES'}</span><div className="detail-tags">{item.technologies.map(tech => <span key={tech}>{tech}</span>)}</div></div> : null}{item.tags?.length ? <div className="detail-side-block"><span className="eyebrow">TAGS</span><div className="detail-tags">{item.tags.map(tag => <span key={tag}>{tag}</span>)}</div></div> : null}
-        {kind === 'projects' && <div className="detail-side-block detail-links">{item.github_url && <a href={item.github_url} target="_blank" rel="noreferrer">GitHub repository <ExternalLink size={14} /></a>}{item.live_url && <a href={item.live_url} target="_blank" rel="noreferrer">Live demo <ExternalLink size={14} /></a>}{item.documentation_url && <a href={item.documentation_url} target="_blank" rel="noreferrer">Documentation <ExternalLink size={14} /></a>}</div>}
-        {kind === 'research' && <div className="detail-side-block detail-links">{item.pdf_media && <a href={mediaUrl(item.pdf_media)} download><Download size={14} /> {ar ? 'تحميل البحث' : 'Download paper'}</a>}{item.paper_url && <a href={item.paper_url} target="_blank" rel="noreferrer">External paper <ExternalLink size={14} /></a>}{item.doi && <span>DOI: {item.doi}</span>}{Array.isArray(item.references) && item.references.length > 0 && <div className="reference-list"><strong>{ar ? 'المراجع' : 'References'}</strong>{(item.references as Array<{ label?: string; url?: string }>).map((ref, index) => <a key={`${ref.url}-${index}`} href={ref.url} target="_blank" rel="noreferrer">{ref.label || ref.url} <ArrowUpRight size={12} /></a>)}</div>}</div>}
+        {kind === 'projects' && <div className="detail-side-block detail-links">{item.github_url && <a href={safeHref(item.github_url)} target="_blank" rel="noreferrer">GitHub repository <ExternalLink size={14} /></a>}{item.live_url && <a href={safeHref(item.live_url)} target="_blank" rel="noreferrer">Live demo <ExternalLink size={14} /></a>}{item.documentation_url && <a href={safeHref(item.documentation_url)} target="_blank" rel="noreferrer">Documentation <ExternalLink size={14} /></a>}</div>}
+        {kind === 'research' && <div className="detail-side-block detail-links">{item.pdf_media && <a href={mediaUrl(item.pdf_media)} download><Download size={14} /> {ar ? 'تحميل البحث' : 'Download paper'}</a>}{item.paper_url && <a href={safeHref(item.paper_url)} target="_blank" rel="noreferrer">External paper <ExternalLink size={14} /></a>}{item.doi && <span>DOI: {item.doi}</span>}{Array.isArray(item.references) && item.references.length > 0 && <div className="reference-list"><strong>{ar ? 'المراجع' : 'References'}</strong>{(item.references as Array<{ label?: string; url?: string }>).map((ref, index) => <a key={`${ref.url}-${index}`} href={safeHref(ref.url)} target="_blank" rel="noreferrer">{ref.label || ref.url} <ArrowUpRight size={12} /></a>)}</div>}</div>}
         {kind === 'articles' && item.seo_description && <div className="detail-side-block"><span className="eyebrow">ABOUT THIS ARTICLE</span><p>{item.seo_description}</p></div>}
       </aside></div>
       {gallery.length > 0 && <div className="detail-gallery"><span className="eyebrow">{ar ? 'معرض الصور' : 'PROJECT GALLERY'}</span><div>{gallery.map(asset => <a key={asset.id} href={mediaUrl(asset.url)} target="_blank" rel="noreferrer"><img src={mediaUrl(asset.url)} alt={asset.alt_text || asset.filename || title} loading="lazy" /></a>)}</div></div>}

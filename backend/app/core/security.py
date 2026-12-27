@@ -5,11 +5,20 @@ from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatc
 from app.core.config import settings
 
 password_hash = PasswordHasher()
+_DUMMY_HASH = password_hash.hash('dummy-password-for-timing-equalisation')
 ALGORITHM = "HS256"
 
 
 def hash_password(password: str) -> str:
     return password_hash.hash(password)
+
+
+def verify_dummy_password(password: str) -> None:
+    """Spend comparable Argon2 time when an account does not exist."""
+    try:
+        password_hash.verify(_DUMMY_HASH, password)
+    except Exception:
+        pass
 
 
 def verify_password(password: str, hashed: str) -> bool:

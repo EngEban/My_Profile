@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react'
-import { Navigate, Route, Routes } from 'react-router-dom'
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { useAuth } from './auth/AuthContext'
 import PublicLayout from './layouts/PublicLayout'
 
@@ -27,8 +27,9 @@ function RouteFallback() {
 
 function Protected({ children }: { children: JSX.Element }) {
   const { admin, loading } = useAuth()
+  const location = useLocation()
   if (loading) return <RouteFallback />
-  return admin ? children : <Navigate to="/admin/login" replace />
+  return admin ? children : <Navigate to="/admin/login" replace state={{ from: location.pathname }} />
 }
 
 export default function App() {

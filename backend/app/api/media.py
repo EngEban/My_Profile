@@ -1,3 +1,4 @@
+from io import BytesIO
 from pathlib import Path
 from uuid import uuid4
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
@@ -10,6 +11,40 @@ from app.schemas.content import MediaAltTextInput
 from app.services.content import serialize, log_activity
 
 router = APIRouter(prefix="/admin/media", tags=["Media Library"], dependencies=[Depends(get_current_admin)])
+
+MAX_IMAGE_PIXELS = 40_000_000
+MAX_IMAGE_DIMENSION = 8000
+
+def _sanitize_image(content: bytes, ext: str) -> bytes:
+    """Decode, bound dimensions, strip EXIF/metadata and re-encode images."""
+    try:
+        from PIL import Image, ImageOps
+    except ImportError as exc:  # pragma: no cover
+        raise HTTPException(status_code=500, detail="Image processing is unavailable") from exc
+    try:
+        with Image.open(BytesIO(content)) as image:
+            image.verify()
+        with Image.open(BytesIO(content)) as image:
+            if image.width > MAX_IMAGE_DIMENSION or image.height > MAX_IMAGE_DIMENSION or image.width * image.height > MAX_IMAGE_PIXELS:
+                raise HTTPException(status_code=413, detail="Image dimensions are too large")
+            frames = getattr(image, "n_frames", 1)
+            image = ImageOps.exif_transpose(image)
+            out = BytesIO()
+            if ext in {".jpg", ".jpeg"}:
+                image.convert("RGB").save(out, format="JPEG", quality=88, optimize=True)
+            elif ext == ".png":
+                image.save(out, format="PNG", optimize=True)
+            elif ext == ".webp":
+                image.save(out, format="WEBP", quality=88)
+            elif ext == ".gif":
+                image.save(out, format="GIF", save_all=frames > 1)
+            else:  # pragma: no cover
+                raise HTTPException(status_code=415, detail="Unsupported image type")
+            return out.getvalue()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=415, detail="The uploaded image could not be decoded") from exc
 ALLOWED = {
     ".jpg": {"image/jpeg"}, ".jpeg": {"image/jpeg"}, ".png": {"image/png"},
     ".webp": {"image/webp"}, ".gif": {"image/gif"}, ".pdf": {"application/pdf"},
@@ -39,8 +74,13 @@ async def upload_media(file: UploadFile = File(...), db: Session = Depends(get_d
     }
     if not signatures.get(ext, False):
         raise HTTPException(status_code=415, detail="The file contents do not match the selected file type")
+    if ext != ".pdf":
+        content = _sanitize_image(content, ext)
     target = settings.upload_path / stored
-    target.write_bytes(content)
+    try:
+        target.write_bytes(content)
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail="Could not store the uploaded file") from exc
     media = MediaAsset(filename=original[:255], stored_name=stored, url=f"/uploads/{stored}", mime_type=mime, size_bytes=len(content))
     db.add(media)
     log_activity(db, "uploaded", "media", None, f"Uploaded media: {original}")
@@ -74,13 +114,15 @@ def delete_media(media_id: int, db: Session = Depends(get_db)):
         db.query(ResearchItem).filter((ResearchItem.cover_media_id == media_id) | (ResearchItem.pdf_media_id == media_id)).count(),
         db.query(Article).filter((Article.cover_media_id == media_id) | (Article.social_image_media_id == media_id)).count(),
         db.query(CustomPage).filter(CustomPage.social_image_media_id == media_id).count(),
-        sum(1 for page in db.query(CustomPage.blocks).all() for block in (page[0] or []) if isinstance(block, dict) and block.get("media_id") == media_id),
+        sum(1 for page in db.query(CustomPage.blocks).all() for block in (page[0] or []) if isinstance(block, dict) and str(block.get("media_id")) == str(media_id)),
     ]
     if any(references):
         raise HTTPException(status_code=409, detail="This file is being used by published or saved content. Remove its references first.")
     path = settings.upload_path / media.stored_name
-    if path.exists():
-        path.unlink()
     db.delete(media)
     db.commit()
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass  # Orphan file is safer than a dangling DB reference.
     return {"message": "Media file deleted"}

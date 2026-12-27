@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Check, Eye, EyeOff, FileText, ImagePlus, Save, X } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -28,6 +28,15 @@ export default function ContentEditor({ title, fields, initial, onClose, onSave,
   const [preview, setPreview] = useState<Record<string, boolean>>({})
   const [formError, setFormError] = useState('')
   const [fullPreview, setFullPreview] = useState(false)
+  const initialSnapshot = useRef('')
+  const isDirty = () => initialSnapshot.current !== '' && JSON.stringify(form) !== initialSnapshot.current
+  const requestClose = () => { if (!isDirty() || window.confirm('Discard unsaved changes?')) onClose() }
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') requestClose() }
+    const onBeforeUnload = (e: BeforeUnloadEvent) => { if (isDirty()) e.preventDefault() }
+    window.addEventListener('keydown', onKey); window.addEventListener('beforeunload', onBeforeUnload)
+    return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('beforeunload', onBeforeUnload) }
+  })
 
   useEffect(() => {
     const defaults: FormState = {}
@@ -51,7 +60,7 @@ export default function ContentEditor({ title, fields, initial, onClose, onSave,
         defaults[field.name] = existing
       }
     })
-    setForm(defaults)
+    setForm(defaults); initialSnapshot.current = JSON.stringify(defaults)
     api.get<PageResult<Media>>('/admin/media?page_size=200').then(({ data }) => setMedia(data.items || [])).catch(() => setMedia([]))
   }, [fields, initial])
 
@@ -114,8 +123,8 @@ export default function ContentEditor({ title, fields, initial, onClose, onSave,
     }
   }
 
-  return <><div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) onClose() }}><div className="editor-modal">
-    <div className="editor-header"><div><span className="eyebrow">CONTENT WORKSPACE</span><h2>{title}</h2><p>Fill in the details below. Preview the complete entry before saving or publishing.</p></div><div className="editor-header-actions"><button type="button" className="button button-secondary" onClick={() => setFullPreview(true)}><Eye size={15} /> Preview entry</button><button type="button" className="icon-button" onClick={onClose} aria-label="Close editor"><X size={20} /></button></div></div>
+  return <><div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) requestClose() }}><div className="editor-modal" role="dialog" aria-modal="true" aria-label={title}>
+    <div className="editor-header"><div><span className="eyebrow">CONTENT WORKSPACE</span><h2>{title}</h2><p>Fill in the details below. Preview the complete entry before saving or publishing.</p></div><div className="editor-header-actions"><button type="button" className="button button-secondary" onClick={() => setFullPreview(true)}><Eye size={15} /> Preview entry</button><button type="button" className="icon-button" onClick={requestClose} aria-label="Close editor"><X size={20} /></button></div></div>
     <form onSubmit={submit} className="editor-form"><div className="editor-fields">{fields.map(field => {
       const value = form[field.name]
       const textValue = toText(value)
@@ -139,7 +148,7 @@ export default function ContentEditor({ title, fields, initial, onClose, onSave,
       </div>
     })}</div>
       {formError && <div className="alert alert-error">{formError}</div>}
-      <div className="editor-footer"><span className="save-hint">Changes are saved to your database.</span><div><button type="button" className="button button-quiet" onClick={onClose}>Cancel</button><button className="button button-primary" disabled={saving}><Save size={16} /> {saving ? 'Saving…' : 'Save changes'}</button></div></div>
+      <div className="editor-footer"><span className="save-hint">Changes are saved to your database.</span><div><button type="button" className="button button-quiet" onClick={requestClose}>Cancel</button><button className="button button-primary" disabled={saving}><Save size={16} /> {saving ? 'Saving…' : 'Save changes'}</button></div></div>
     </form>
   </div></div>
   {fullPreview && <div className="modal-backdrop editor-preview-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setFullPreview(false) }}><article className="content-entry-preview" role="dialog" aria-modal="true" aria-label="Content preview"><header><div><span className="eyebrow">PRE-PUBLISH PREVIEW</span><h1>{previewTitle}</h1><p>{previewSummary}</p></div><button type="button" className="icon-button" onClick={() => setFullPreview(false)} aria-label="Close preview"><X size={20} /></button></header>{previewCover && <img className="content-entry-preview-cover" src={mediaUrl(previewCover.url)} alt={previewCover.filename} />}{previewTags.length > 0 && <div className="detail-tags">{previewTags.slice(0, 12).map((tag, index) => <span key={`${tag}-${index}`}>{tag}</span>)}</div>}{previewSections.length > 0 ? previewSections.map(([sectionTitle, content]) => <section className="case-study-section" key={sectionTitle}><h2>{sectionTitle}</h2><div className="case-study-copy"><ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]}>{content}</ReactMarkdown></div></section>) : <p className="page-builder-empty">Add a summary or content section to see a preview.</p>}<footer><button type="button" className="button button-secondary" onClick={() => setFullPreview(false)}>Back to editor</button></footer></article></div>}

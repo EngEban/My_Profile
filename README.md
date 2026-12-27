@@ -71,11 +71,11 @@ In a second terminal:
 
 ```powershell
 cd frontend
-npm install
+npm ci
 npm run dev
 ```
 
-The project includes its `package.json` and lockfile. Existing `node_modules` from another project are reusable only when all direct and transitive versions are compatible.
+The project includes `package.json` and `package-lock.json`; install reproducibly with `npm ci`. Backend production dependencies are locked in `backend/requirements.lock.txt` (dev tools in `requirements-dev.txt`). See `docs/OPERATIONS.md` for deployment, backup and restore.
 
 ## Local URLs
 

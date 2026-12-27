@@ -1,6 +1,8 @@
 from collections.abc import Generator
 from pathlib import Path
 
+import base64
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -72,10 +74,11 @@ def test_admin_can_publish_content_and_public_api_only_exposes_published(client:
         json={"email": "admin@example.com", "password": "a-very-strong-test-password"},
     )
     assert login.status_code == 200
+    client.headers["X-CSRF-Protection"] = "1"
 
     upload = client.post(
         "/api/v1/admin/media/upload",
-        files={"file": ("small-test.png", b"\x89PNG\r\n\x1a\nminimal-test-image", "image/png")},
+        files={"file": ("small-test.png", base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGM8kWLEwMDAxMDAwMDAAAARKAFipiAqoAAAAABJRU5ErkJggg=="), "image/png")},
     )
     assert upload.status_code == 200
     media_id = upload.json()["id"]
@@ -87,21 +90,21 @@ def test_admin_can_publish_content_and_public_api_only_exposes_published(client:
         "/api/v1/admin/projects",
         json={"title": "Portfolio API Example", "title_ar": "مشروع محفظة تجريبي", "status": "published", "technologies": ["FastAPI"]},
     )
-    assert published.status_code == 200
+    assert published.status_code == 201
     assert published.json()["slug"] == "portfolio-api-example"
 
     arabic = client.post(
         "/api/v1/admin/projects",
         json={"title": "مشروع ذكاء اصطناعي", "status": "draft"},
     )
-    assert arabic.status_code == 200
+    assert arabic.status_code == 201
     assert arabic.json()["slug"] == "مشروع-ذكاء-اصطناعي"
 
     draft = client.post(
         "/api/v1/admin/projects",
         json={"title": "Private Draft Example", "status": "draft"},
     )
-    assert draft.status_code == 200
+    assert draft.status_code == 201
 
     public_projects = client.get("/api/v1/public/projects")
     assert public_projects.status_code == 200
@@ -151,7 +154,7 @@ def test_admin_can_publish_content_and_public_api_only_exposes_published(client:
             {"type": "image", "media_id": media_id, "alt_text": "Architecture diagram"},
         ],
     })
-    assert custom_draft.status_code == 200
+    assert custom_draft.status_code == 201
     custom_slug = custom_draft.json()["slug"]
     assert client.get(f"/api/v1/public/pages/{custom_slug}").status_code == 404
     assert client.get("/api/v1/public/pages/navigation").json()["total"] == 0

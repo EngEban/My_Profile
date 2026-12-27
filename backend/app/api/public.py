@@ -1,11 +1,11 @@
-from fastapi import APIRouter, Depends, HTTPException, Request, Query
+from fastapi import APIRouter, Depends, HTTPException, Request, Query, Response
 from sqlalchemy.orm import Session
 from sqlalchemy import desc, or_
 from app.db.session import get_db
 from app.models import Profile, Project, ResearchItem, Article, Skill, Experience, Education, Certification, WebsiteSetting, ContactMessage, CustomPage
 from app.schemas.content import ContactInput
 from app.core.config import settings as app_settings
-from app.services.content import serialize, serialize_many, rate_limit_exceeded, record_rate_limit_hit
+from app.services.content import serialize_public, serialize_public_many, public_settings, escape_like, rate_limit_exceeded, record_rate_limit_hit
 import hmac
 import hashlib
 
@@ -43,7 +43,7 @@ def published_list(
         )
         columns = [getattr(model, field) for field in searchable_fields if hasattr(model, field)]
         if columns:
-            query = query.filter(or_(*[column.ilike(f"%{search.strip()}%") for column in columns]))
+            query = query.filter(or_(*[column.ilike(f"%{escape_like(search.strip())}%", escape="\\") for column in columns]))
     if hasattr(model, "sort_order"):
         query = query.order_by(model.sort_order.asc(), desc(model.created_at))
     elif hasattr(model, "published_at"):
@@ -53,7 +53,7 @@ def published_list(
     total = query.count()
     rows = query.offset((page - 1) * page_size).limit(page_size).all()
     return {
-        "items": serialize_many(rows, db),
+        "items": serialize_public_many(rows, db, detail=False),
         "total": total,
         "page": page,
         "page_size": page_size,
@@ -68,17 +68,17 @@ def published_detail(db: Session, model, slug: str):
     row = query.first()
     if not row:
         raise HTTPException(status_code=404, detail="Content not found")
-    return serialize(row, db)
+    return serialize_public(row, db, detail=True)
 
 
 @router.get("/profile")
 def profile(db: Session = Depends(get_db)):
     row = db.query(Profile).first()
-    return serialize(row, db) if row else {}
+    return serialize_public(row, db, detail=True) if row else {}
 
 @router.get("/projects")
 def projects(search: str | None = Query(default=None, max_length=120), category: str | None = Query(default=None, max_length=120), featured: bool | None = None,
-            page: int = Query(1, ge=1), page_size: int = Query(12, ge=1, le=50), db: Session = Depends(get_db)):
+            page: int = Query(1, ge=1, le=1000), page_size: int = Query(12, ge=1, le=50), db: Session = Depends(get_db)):
     return published_list(db, Project, search, category, featured, page, page_size)
 
 @router.get("/projects/{slug}")
@@ -87,7 +87,7 @@ def project(slug: str, db: Session = Depends(get_db)):
 
 @router.get("/research")
 def research(search: str | None = Query(default=None, max_length=120), category: str | None = Query(default=None, max_length=120), featured: bool | None = None,
-            page: int = Query(1, ge=1), page_size: int = Query(12, ge=1, le=50), db: Session = Depends(get_db)):
+            page: int = Query(1, ge=1, le=1000), page_size: int = Query(12, ge=1, le=50), db: Session = Depends(get_db)):
     return published_list(db, ResearchItem, search, category, featured, page, page_size)
 
 @router.get("/research/{slug}")
@@ -96,7 +96,7 @@ def research_detail(slug: str, db: Session = Depends(get_db)):
 
 @router.get("/articles")
 def articles(search: str | None = Query(default=None, max_length=120), category: str | None = Query(default=None, max_length=120), featured: bool | None = None,
-            page: int = Query(1, ge=1), page_size: int = Query(12, ge=1, le=50), db: Session = Depends(get_db)):
+            page: int = Query(1, ge=1, le=1000), page_size: int = Query(12, ge=1, le=50), db: Session = Depends(get_db)):
     return published_list(db, Article, search, category, featured, page, page_size)
 
 @router.get("/articles/{slug}")
@@ -104,19 +104,19 @@ def article(slug: str, db: Session = Depends(get_db)):
     return published_detail(db, Article, slug)
 
 @router.get("/skills")
-def skills(page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=100), db: Session = Depends(get_db)):
+def skills(page: int = Query(1, ge=1, le=1000), page_size: int = Query(50, ge=1, le=100), db: Session = Depends(get_db)):
     return published_list(db, Skill, page=page, page_size=page_size)
 
 @router.get("/experiences")
-def experiences(page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=100), db: Session = Depends(get_db)):
+def experiences(page: int = Query(1, ge=1, le=1000), page_size: int = Query(50, ge=1, le=100), db: Session = Depends(get_db)):
     return published_list(db, Experience, page=page, page_size=page_size)
 
 @router.get("/education")
-def education(page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=100), db: Session = Depends(get_db)):
+def education(page: int = Query(1, ge=1, le=1000), page_size: int = Query(50, ge=1, le=100), db: Session = Depends(get_db)):
     return published_list(db, Education, page=page, page_size=page_size)
 
 @router.get("/certifications")
-def certifications(page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=100), db: Session = Depends(get_db)):
+def certifications(page: int = Query(1, ge=1, le=1000), page_size: int = Query(50, ge=1, le=100), db: Session = Depends(get_db)):
     return published_list(db, Certification, page=page, page_size=page_size)
 
 @router.get("/pages/navigation")
@@ -124,7 +124,7 @@ def page_navigation(db: Session = Depends(get_db)):
     rows = db.query(CustomPage).filter(
         CustomPage.status == "published", CustomPage.show_in_navigation.is_(True)
     ).order_by(CustomPage.navigation_order.asc(), CustomPage.title.asc()).all()
-    return {"items": serialize_many(rows, db, include_media=False), "total": len(rows)}
+    return {"items": serialize_public_many(rows, db, detail=False), "total": len(rows)}
 
 @router.get("/pages/{slug}")
 def custom_page(slug: str, db: Session = Depends(get_db)):
@@ -132,7 +132,7 @@ def custom_page(slug: str, db: Session = Depends(get_db)):
 
 @router.get("/settings")
 def settings(db: Session = Depends(get_db)):
-    return {item.key: item.value for item in db.query(WebsiteSetting).all()}
+    return public_settings(db.query(WebsiteSetting).all())
 
 @router.post("/contact")
 def contact(payload: ContactInput, request: Request, db: Session = Depends(get_db)):
@@ -141,9 +141,12 @@ def contact(payload: ContactInput, request: Request, db: Session = Depends(get_d
         return {"message": "Your message has been received"}
     ip = request.client.host if request.client else "unknown"
     ip_hash = hmac.new(app_settings.secret_key.encode("utf-8"), ip.encode("utf-8"), hashlib.sha256).hexdigest()
-    if rate_limit_exceeded(db, "public_contact", ip_hash, limit=5, window_seconds=600):
+    email_hash = hmac.new(app_settings.secret_key.encode("utf-8"), str(payload.email).lower().encode("utf-8"), hashlib.sha256).hexdigest()
+    if (rate_limit_exceeded(db, "public_contact", ip_hash, limit=5, window_seconds=600)
+            or rate_limit_exceeded(db, "public_contact_email", email_hash, limit=5, window_seconds=600)):
         raise HTTPException(status_code=429, detail="Too many messages. Please try again later.")
     record_rate_limit_hit(db, "public_contact", ip_hash, window_seconds=600)
+    record_rate_limit_hit(db, "public_contact_email", email_hash, window_seconds=600)
     message = ContactMessage(
         name=payload.name.strip(), email=str(payload.email).lower(), subject=payload.subject.strip(),
         message=payload.message.strip(), ip_hash=ip_hash, status="unread",
