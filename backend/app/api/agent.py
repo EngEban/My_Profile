@@ -371,13 +371,16 @@ def _lead_dict(lead: AgentLead) -> dict:
 
 
 @admin_router.get("/leads")
-def list_leads(status: str | None = None, db: Session = Depends(get_db)):
+def list_leads(status: str | None = None, page: int = Query(1, ge=1, le=1000),
+               page_size: int = Query(20, ge=1, le=100), db: Session = Depends(get_db)):
     query = db.query(AgentLead)
     if status:
         query = query.filter(AgentLead.status == status)
-    rows = query.order_by(AgentLead.created_at.desc()).limit(200).all()
+    total = query.count()
+    rows = (query.order_by(AgentLead.created_at.desc(), AgentLead.id.desc())
+            .offset((page - 1) * page_size).limit(page_size).all())
     return {"items": [{**_lead_dict(r), "created_at": r.created_at.isoformat() if r.created_at else None}
-                      for r in rows], "total": len(rows)}
+                      for r in rows], "total": total, "page": page, "page_size": page_size}
 
 
 @admin_router.patch("/leads/{lead_id}")

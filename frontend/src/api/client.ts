@@ -1,14 +1,49 @@
 import axios from 'axios'
 
+export type FieldErrors = Record<string, string>
+
 export class ApiError extends Error {
   status?: number
   code?: string
-  constructor(message: string, status?: number, code?: string) {
+  fieldErrors: FieldErrors
+  constructor(message: string, status?: number, code?: string, fieldErrors: FieldErrors = {}) {
     super(message)
     this.name = 'ApiError'
     this.status = status
     this.code = code
+    this.fieldErrors = fieldErrors
   }
+}
+
+/** Field-level messages from an ApiError (422), keyed by payload field name. */
+export const fieldErrorsFromError = (err: unknown): FieldErrors =>
+  err instanceof ApiError ? err.fieldErrors : {}
+
+type ValidationItem = { loc?: unknown[]; msg?: string; type?: string }
+
+const validationMessage = (item: ValidationItem, ar: boolean): string => {
+  const msg = item.msg || ''
+  if (!ar) return msg || 'Invalid value'
+  if (item.type === 'missing' || /field required/i.test(msg)) return 'هذا الحقل مطلوب.'
+  if (/too long|at most/i.test(msg)) return 'القيمة أطول من الحد المسموح.'
+  if (/too short|at least/i.test(msg)) return 'القيمة أقصر من الحد المطلوب.'
+  if (/valid email/i.test(msg)) return 'أدخل بريداً إلكترونياً صحيحاً.'
+  if (/valid url|absolute http/i.test(msg)) return 'أدخل رابطاً صحيحاً يبدأ بـ http أو https.'
+  if (/greater than or equal|less than or equal|valid integer|valid number/i.test(msg)) return 'أدخل رقماً ضمن النطاق المسموح.'
+  if (/pattern|match/i.test(msg)) return 'القيمة لا تطابق الصيغة المطلوبة.'
+  return msg ? `قيمة غير صحيحة: ${msg}` : 'قيمة غير صحيحة.'
+}
+
+/** Turn a FastAPI 422 detail array into { field: message } in both languages. */
+export const parseFieldErrors = (detail: unknown, ar: boolean): FieldErrors => {
+  if (!Array.isArray(detail)) return {}
+  const errors: FieldErrors = {}
+  for (const raw of detail as ValidationItem[]) {
+    const loc = Array.isArray(raw?.loc) ? raw.loc.filter(part => part !== 'body' && part !== 'query') : []
+    const field = loc.length ? String(loc[loc.length - 1]) : '_form'
+    if (!errors[field]) errors[field] = validationMessage(raw, ar)
+  }
+  return errors
 }
 
 export const api = axios.create({
@@ -27,14 +62,21 @@ api.interceptors.response.use(
       window.dispatchEvent(new CustomEvent('portfolio:unauthorized'))
     }
     const ar = window.location.pathname.startsWith('/ar')
-    const message = typeof detail === 'string' && !ar
+    const fieldErrors = status === 422 ? parseFieldErrors(detail, ar) : {}
+    const fieldSummary = Object.entries(fieldErrors)
+      .map(([field, text]) => field === '_form' ? text : `${field}: ${text}`).join(' · ')
+    const message = status === 429
+      ? (ar ? 'طلبات كثيرة جداً. انتظر قليلاً ثم حاول مرة أخرى.' : 'Too many requests. Please wait a little and try again.')
+      : fieldSummary
+      ? fieldSummary
+      : typeof detail === 'string' && !ar
       ? detail
       : status === 404 ? (ar ? 'المحتوى المطلوب غير موجود.' : 'The requested content was not found.')
       : status && status >= 500 ? (ar ? 'تعذر إكمال الطلب. حاول مرة أخرى.' : 'The server could not complete the request. Please try again.')
       : error?.code === 'ECONNABORTED' ? (ar ? 'انتهت مهلة الطلب. حاول مرة أخرى.' : 'The request timed out. Please try again.')
       : !error?.response ? (ar ? 'تعذر الاتصال. تحقق من الإنترنت وحاول مرة أخرى.' : 'Unable to connect. Check your internet or server connection and retry.')
       : error?.message || 'Unexpected network error'
-    return Promise.reject(new ApiError(message, status, error?.code))
+    return Promise.reject(new ApiError(message, status, error?.code, fieldErrors))
   },
 )
 

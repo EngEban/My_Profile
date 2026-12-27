@@ -17,13 +17,16 @@ export default function AgentPage() {
   const [selected, setSelected] = useState<number | null>(null)
   const [transcript, setTranscript] = useState<Msg[]>([])
   const [error, setError] = useState('')
+  const [leadPage, setLeadPage] = useState(1)
+  const [leadTotal, setLeadTotal] = useState(0)
+  const leadPageSize = 20
 
   const load = useCallback(async () => {
     try {
-      const [l, s] = await Promise.all([api.get('/admin/agent/leads'), api.get('/admin/agent/sessions')])
-      setLeads(l.data.items || []); setSessions(s.data.items || [])
+      const [l, s] = await Promise.all([api.get('/admin/agent/leads', { params: { page: leadPage, page_size: leadPageSize } }), api.get('/admin/agent/sessions')])
+      setLeads(l.data.items || []); setLeadTotal(l.data.total || 0); setSessions(s.data.items || [])
     } catch { setError('Could not load agent data.') }
-  }, [])
+  }, [leadPage])
   useEffect(() => { void load() }, [load])
 
   const act = async (label: string, fn: () => Promise<unknown>) => {
@@ -69,7 +72,7 @@ export default function AgentPage() {
     <h1>Profile agent</h1>
     <p className="muted">Classified requests recorded by the AI assistant. It never promises a price, date, or acceptance — the final decision is yours.</p>
     {error && <p role="alert">{error}</p>}
-    <h2>Leads ({leads.length})</h2>
+    <h2>Leads ({leadTotal})</h2>
     {leads.length === 0 && <p className="muted">No leads yet.</p>}
     {leads.map(lead => <article key={lead.id} className="agent-lead-card">
       <header><strong>{lead.name || 'Visitor'}</strong> · {lead.contact} · {lead.request_type}</header>
@@ -82,6 +85,7 @@ export default function AgentPage() {
       <button type="button" onClick={() => void openTranscript(lead.session_id)}>Read conversation</button>
       <button type="button" onClick={() => void takeover(lead.session_id)}>Take over conversation</button>
     </article>)}
+    <div className="table-pagination"><span>Showing {leadTotal ? (leadPage - 1) * leadPageSize + 1 : 0}–{Math.min(leadPage * leadPageSize, leadTotal)} of {leadTotal}</span><div><button disabled={leadPage <= 1} onClick={() => setLeadPage(value => value - 1)}>Previous</button><span>Page {leadPage} of {Math.max(1, Math.ceil(leadTotal / leadPageSize))}</span><button disabled={leadPage >= Math.ceil(leadTotal / leadPageSize)} onClick={() => setLeadPage(value => value + 1)}>Next</button></div></div>
     <h2>Recent sessions</h2>
     {sessions.map(s => <div key={s.id} className="agent-session-row">
       <span>#{s.id} · {s.language} · {s.mode}

@@ -14,8 +14,8 @@ from app.services.content import serialize, serialize_many, list_query, create_r
 router = APIRouter(prefix="/admin", tags=["Admin CMS"], dependencies=[Depends(get_current_admin)])
 
 
-def _list(db: Session, model, search, status, category, page, page_size):
-    query = list_query(db, model, search, status, category)
+def _list(db: Session, model, search, status, category, page, page_size, deleted=False):
+    query = list_query(db, model, search, status, category, deleted_only=deleted)
     total = query.count()
     if hasattr(model, "sort_order"):
         query = query.order_by(model.sort_order.asc(), model.id.desc())
@@ -165,8 +165,8 @@ def update_profile(payload: ProfileInput, db: Session = Depends(get_db), admin: 
 
 @router.get("/projects")
 def projects(search: str | None = Query(default=None, max_length=120), status: str | None = Query(default=None, pattern="^(draft|published|archived)$"), category: str | None = Query(default=None, max_length=120),
-             page: int = Query(1, ge=1, le=1000), page_size: int = Query(20, ge=1, le=100), db: Session = Depends(get_db)):
-    return _list(db, Project, search, status, category, page, page_size)
+             page: int = Query(1, ge=1, le=1000), page_size: int = Query(20, ge=1, le=100), deleted: bool = Query(default=False), db: Session = Depends(get_db)):
+    return _list(db, Project, search, status, category, page, page_size, deleted)
 
 @router.post("/projects", status_code=201)
 def create_project(payload: ProjectInput, db: Session = Depends(get_db)):
@@ -183,8 +183,8 @@ def remove_project(record_id: int, db: Session = Depends(get_db)):
 
 @router.get("/research")
 def research(search: str | None = Query(default=None, max_length=120), status: str | None = Query(default=None, pattern="^(draft|published|archived)$"), category: str | None = Query(default=None, max_length=120),
-            page: int = Query(1, ge=1, le=1000), page_size: int = Query(20, ge=1, le=100), db: Session = Depends(get_db)):
-    return _list(db, ResearchItem, search, status, category, page, page_size)
+            page: int = Query(1, ge=1, le=1000), page_size: int = Query(20, ge=1, le=100), deleted: bool = Query(default=False), db: Session = Depends(get_db)):
+    return _list(db, ResearchItem, search, status, category, page, page_size, deleted)
 
 @router.post("/research", status_code=201)
 def create_research(payload: ResearchInput, db: Session = Depends(get_db)):
@@ -201,8 +201,8 @@ def remove_research(record_id: int, db: Session = Depends(get_db)):
 
 @router.get("/articles")
 def articles(search: str | None = Query(default=None, max_length=120), status: str | None = Query(default=None, pattern="^(draft|published|archived)$"), category: str | None = Query(default=None, max_length=120),
-            page: int = Query(1, ge=1, le=1000), page_size: int = Query(20, ge=1, le=100), db: Session = Depends(get_db)):
-    return _list(db, Article, search, status, category, page, page_size)
+            page: int = Query(1, ge=1, le=1000), page_size: int = Query(20, ge=1, le=100), deleted: bool = Query(default=False), db: Session = Depends(get_db)):
+    return _list(db, Article, search, status, category, page, page_size, deleted)
 
 @router.post("/articles", status_code=201)
 def create_article(payload: ArticleInput, db: Session = Depends(get_db)):
@@ -218,8 +218,8 @@ def remove_article(record_id: int, db: Session = Depends(get_db)):
 
 
 @router.get("/skills")
-def skills(search: str | None = Query(default=None, max_length=120), category: str | None = Query(default=None, max_length=120), page: int = Query(1, ge=1, le=1000), page_size: int = Query(100, ge=1, le=200), db: Session = Depends(get_db)):
-    return _list(db, Skill, search, None, category, page, page_size)
+def skills(search: str | None = Query(default=None, max_length=120), category: str | None = Query(default=None, max_length=120), page: int = Query(1, ge=1, le=1000), page_size: int = Query(100, ge=1, le=200), deleted: bool = Query(default=False), db: Session = Depends(get_db)):
+    return _list(db, Skill, search, None, category, page, page_size, deleted)
 
 @router.post("/skills", status_code=201)
 def create_skill(payload: SkillInput, db: Session = Depends(get_db)):
@@ -235,8 +235,8 @@ def remove_skill(record_id: int, db: Session = Depends(get_db)):
 
 
 @router.get("/experiences")
-def experiences(search: str | None = Query(default=None, max_length=120), page: int = Query(1, ge=1, le=1000), page_size: int = Query(100, ge=1, le=200), db: Session = Depends(get_db)):
-    return _list(db, Experience, search, None, None, page, page_size)
+def experiences(search: str | None = Query(default=None, max_length=120), page: int = Query(1, ge=1, le=1000), page_size: int = Query(100, ge=1, le=200), deleted: bool = Query(default=False), db: Session = Depends(get_db)):
+    return _list(db, Experience, search, None, None, page, page_size, deleted)
 
 @router.post("/experiences", status_code=201)
 def create_experience(payload: ExperienceInput, db: Session = Depends(get_db)):
@@ -252,8 +252,8 @@ def remove_experience(record_id: int, db: Session = Depends(get_db)):
 
 
 @router.get("/education")
-def education(search: str | None = Query(default=None, max_length=120), page: int = Query(1, ge=1, le=1000), page_size: int = Query(100, ge=1, le=200), db: Session = Depends(get_db)):
-    return _list(db, Education, search, None, None, page, page_size)
+def education(search: str | None = Query(default=None, max_length=120), page: int = Query(1, ge=1, le=1000), page_size: int = Query(100, ge=1, le=200), deleted: bool = Query(default=False), db: Session = Depends(get_db)):
+    return _list(db, Education, search, None, None, page, page_size, deleted)
 
 @router.post("/education", status_code=201)
 def create_education(payload: EducationInput, db: Session = Depends(get_db)):
@@ -269,8 +269,8 @@ def remove_education(record_id: int, db: Session = Depends(get_db)):
 
 
 @router.get("/certifications")
-def certifications(search: str | None = Query(default=None, max_length=120), page: int = Query(1, ge=1, le=1000), page_size: int = Query(100, ge=1, le=200), db: Session = Depends(get_db)):
-    return _list(db, Certification, search, None, None, page, page_size)
+def certifications(search: str | None = Query(default=None, max_length=120), page: int = Query(1, ge=1, le=1000), page_size: int = Query(100, ge=1, le=200), deleted: bool = Query(default=False), db: Session = Depends(get_db)):
+    return _list(db, Certification, search, None, None, page, page_size, deleted)
 
 @router.post("/certifications", status_code=201)
 def create_certification(payload: CertificationInput, db: Session = Depends(get_db)):
@@ -304,8 +304,8 @@ def _validate_custom_page_media(db: Session, payload: CustomPageInput) -> None:
 
 
 @router.get("/pages")
-def pages(search: str | None = Query(default=None, max_length=120), status: str | None = None, page: int = Query(1, ge=1, le=1000), page_size: int = Query(20, ge=1, le=100), db: Session = Depends(get_db)):
-    return _list(db, CustomPage, search, status, None, page, page_size)
+def pages(search: str | None = Query(default=None, max_length=120), status: str | None = None, page: int = Query(1, ge=1, le=1000), page_size: int = Query(20, ge=1, le=100), deleted: bool = Query(default=False), db: Session = Depends(get_db)):
+    return _list(db, CustomPage, search, status, None, page, page_size, deleted)
 
 @router.post("/pages", status_code=201)
 def create_page(payload: CustomPageInput, db: Session = Depends(get_db)):
@@ -323,8 +323,8 @@ def remove_page(record_id: int, db: Session = Depends(get_db)):
 
 
 @router.get("/messages")
-def messages(status: str | None = Query(default=None, pattern="^(unread|read|archived)$"), search: str | None = Query(default=None, max_length=120), page: int = Query(1, ge=1, le=1000), page_size: int = Query(30, ge=1, le=100), db: Session = Depends(get_db)):
-    return _list(db, ContactMessage, search, status, None, page, page_size)
+def messages(status: str | None = Query(default=None, pattern="^(unread|read|archived)$"), search: str | None = Query(default=None, max_length=120), page: int = Query(1, ge=1, le=1000), page_size: int = Query(30, ge=1, le=100), deleted: bool = Query(default=False), db: Session = Depends(get_db)):
+    return _list(db, ContactMessage, search, status, None, page, page_size, deleted)
 
 @router.patch("/messages/{record_id}")
 def update_message_status(record_id: int, status: str = Query(..., pattern="^(unread|read|archived)$"), db: Session = Depends(get_db)):

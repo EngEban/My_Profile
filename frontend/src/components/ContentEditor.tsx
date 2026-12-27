@@ -3,7 +3,7 @@ import { Check, Eye, EyeOff, FileText, ImagePlus, Save, X } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import rehypeHighlight from 'rehype-highlight'
-import { api, mediaUrl, type PageResult } from '../api/client'
+import { api, fieldErrorsFromError, mediaUrl, type FieldErrors, type PageResult } from '../api/client'
 import type { FieldDefinition } from '../pages/resourceConfig'
 
 type Media = { id: number; filename: string; url: string; mime_type: string }
@@ -27,6 +27,7 @@ export default function ContentEditor({ title, fields, initial, onClose, onSave,
   const [media, setMedia] = useState<Media[]>([])
   const [preview, setPreview] = useState<Record<string, boolean>>({})
   const [formError, setFormError] = useState('')
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
   const [fullPreview, setFullPreview] = useState(false)
   const initialSnapshot = useRef('')
   const isDirty = () => initialSnapshot.current !== '' && JSON.stringify(form) !== initialSnapshot.current
@@ -64,7 +65,7 @@ export default function ContentEditor({ title, fields, initial, onClose, onSave,
     api.get<PageResult<Media>>('/admin/media?page_size=200').then(({ data }) => setMedia(data.items || [])).catch(() => setMedia([]))
   }, [fields, initial])
 
-  const update = (key: string, value: FormValue) => setForm(current => ({ ...current, [key]: value }))
+  const update = (key: string, value: FormValue) => { setForm(current => ({ ...current, [key]: value })); setFieldErrors(current => ({ ...current, [key]: '' })) }
   const previewText = (key: string, fallbackKey?: string) => {
     const primary = toText(form[key])
     return primary.trim() ? primary : fallbackKey ? toText(form[fallbackKey]) : ''
@@ -93,7 +94,7 @@ export default function ContentEditor({ title, fields, initial, onClose, onSave,
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    setFormError('')
+    setFormError(''); setFieldErrors({})
     const payload: Record<string, unknown> = Object.fromEntries(fields.map(field => [field.name, form[field.name]]))
     try {
       fields.forEach(field => {
@@ -119,6 +120,7 @@ export default function ContentEditor({ title, fields, initial, onClose, onSave,
       })
       await onSave(payload)
     } catch (error) {
+      setFieldErrors(fieldErrorsFromError(error))
       setFormError(error instanceof Error ? error.message : 'Please check the form values and try again.')
     }
   }
@@ -143,6 +145,7 @@ export default function ContentEditor({ title, fields, initial, onClose, onSave,
               }) : <p>No images uploaded yet. Add images in the Media Library first.</p>}</div>
                 : field.type === 'tags' ? <input id={`field-${field.name}`} value={textValue} onChange={event => update(field.name, event.target.value)} placeholder={field.placeholder || 'Enter values separated by commas'} />
                   : <input id={`field-${field.name}`} type={field.type === 'number' ? 'number' : 'text'} min={field.type === 'number' && field.name === 'proficiency' ? 0 : undefined} max={field.type === 'number' && field.name === 'proficiency' ? 100 : undefined} value={textValue} onChange={event => update(field.name, event.target.value)} placeholder={field.placeholder || ''} required={field.required} />}
+          {fieldErrors[field.name] && <small className="form-error" role="alert">{fieldErrors[field.name]}</small>}
           {field.help && <small className="field-help">{field.help}</small>}
         </>}
       </div>
