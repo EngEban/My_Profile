@@ -52,6 +52,18 @@ class Settings(BaseSettings):
     agent_llm_max_tokens: int = 600
     agent_llm_timeout_seconds: int = 30
 
+    @field_validator(
+        "admin_email", "admin_password", "smtp_host", "smtp_username",
+        "smtp_password", "smtp_from", "notify_email_to", "agent_llm_api_key",
+        "agent_llm_model", mode="before",
+    )
+    @classmethod
+    def empty_optional_values_are_none(cls, value):
+        """Compose passes optional variables as empty strings when unset."""
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
     @field_validator("environment")
     @classmethod
     def validate_environment(cls, value: str) -> str:

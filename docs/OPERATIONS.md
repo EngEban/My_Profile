@@ -6,9 +6,26 @@
 - TLS/HSTS: terminate TLS at your reverse proxy and send
   `Strict-Transport-Security: max-age=31536000; includeSubDomains` there (the API also sends it
   in staging/production). Nginx sends a CSP for the SPA.
-- Trusted proxy: the backend only trusts `X-Forwarded-For` from `TRUSTED_PROXY_IPS`
-  (default loopback). In Docker Compose, set it to the frontend container network if you
-  expose the backend only through Nginx; Nginx overwrites `X-Forwarded-For` with `$remote_addr`.
+- Trusted proxy: Compose uses the fixed `172.31.254.0/24` network and assigns
+  frontend/nginx `172.31.254.10`, backend `172.31.254.20`, and db
+  `172.31.254.30`. `TRUSTED_PROXY_IPS` defaults to the exact frontend address
+  `172.31.254.10`, and nginx overwrites `X-Forwarded-For` with `$remote_addr`,
+  so a client-supplied forwarded address is ignored and each real client IP
+  gets its own rate-limit bucket. The pinned uvicorn 0.58.0 does support CIDR
+  values in `--forwarded-allow-ips`, but the exact container address is
+  narrower than trusting the whole Compose subnet. If `172.31.254.0/24`
+  conflicts with your host/VPN network, change the subnet, all three static
+  addresses, and `TRUSTED_PROXY_IPS` together.
+- TLS terminator in front of nginx: nginx then sees the terminator, not the
+  visitor, as `$remote_addr`. Configure nginx `real_ip` for that terminator
+  only, for example:
+  `set_real_ip_from <terminator-ip-or-cidr>; real_ip_header X-Forwarded-For; real_ip_recursive on;`
+  Never use `set_real_ip_from 0.0.0.0/0`. The terminator must overwrite or
+  append `X-Forwarded-For` itself and send the original scheme; verify a
+  spoofed client header does not become the rate-limit identity.
+- Compose passes every variable documented in `.env.example` to the backend
+  (the database password goes to `db`, and Compose constructs
+  `DATABASE_URL` from it). Optional SMTP/agent/admin values may stay empty.
 - Bootstrap admin: `ADMIN_EMAIL`/`ADMIN_PASSWORD` are used only when no admin exists.
   Remove them from the environment immediately after first login.
 - API docs (`/docs`, `/openapi.json`) are disabled outside development/test.
@@ -53,7 +70,21 @@
 4. Test a restore from the external copy on a disposable stack regularly.
 
 ## Prerender and checks
-- `PRERENDER_API_URL=http://localhost:8000/api/v1 npm run prerender` also
-  prerenders published detail pages (title/description/OG/JSON-LD/noscript).
+- The frontend image build receives `PUBLIC_SITE_URL` and prerenders the
+  static Arabic/English route shells with canonical/hreflang URLs.
+- Published detail pages need the running API, which is not reachable during
+  the image build. After `docker compose up --build -d` is healthy, run
+  `sh scripts/prerender-postdeploy.sh` from the repository root (Node 22 on
+  the host). It rebuilds `frontend/dist`, prerenders detail pages from
+  `PRERENDER_API_URL` (default `http://localhost:8080/api/v1`), copies the
+  result into the running frontend container, tests the nginx config, and
+  reloads nginx. Re-run it after publishing content that needs a shell;
+  recreate the frontend container to purge shells for deleted content.
+- Manual deployment checks: `docker compose config` shows the backend
+  environment and fixed addresses; `curl -I http://localhost:8080/` shows
+  `Permissions-Policy: camera=(), microphone=(self), geolocation=()`;
+  `curl -I http://localhost:8080/feed.xml` returns an XML/RSS content type;
+  two different client IPs get separate rate-limit buckets and a spoofed
+  `X-Forwarded-For` from a client is ignored.
 - `npm run test:a11y` (static accessibility checks) and
   `E2E_BASE_URL=http://localhost:8080 npm run test:e2e` (route/API smoke).

@@ -149,6 +149,9 @@ docker compose exec backend python -m app.scripts.create_admin --email admin@exa
 
 Open `http://localhost:8080/admin/login` for local Compose testing.
 
+After the stack is healthy, prerender published detail pages with
+`sh scripts/prerender-postdeploy.sh` (see `docs/OPERATIONS.md`).
+
 ## Testing
 
 Backend:
@@ -170,7 +173,7 @@ Also perform browser QA on mobile and desktop in both languages, covering authen
 ## SEO and rendering notes
 
 - Public pages update title, description, canonical, hreflang, Open Graph, and applicable JSON-LD metadata.
-- FastAPI generates a sitemap for the public routes and published content only. `robots.txt` discourages indexing admin and API routes.
+- FastAPI generates a sitemap for the public routes and published content only. `robots.txt` allows `/api/v1/public/` for crawlers while discouraging admin, auth, and other API routes.
 - The current frontend is a React SPA. It does not implement SSR or route-by-route static HTML prerendering; client-side metadata is not a full replacement for server rendering. SSR/Prerendering should be a separately tested deployment milestone if search discoverability is critical.
 - Lazy image loading is used in main content views, but automatic server-side WebP/AVIF conversion and full image compression are not enabled by default.
 - No claim is made that Lighthouse or Core Web Vitals have been measured on real devices as part of this archive.

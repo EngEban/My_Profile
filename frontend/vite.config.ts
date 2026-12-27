@@ -10,6 +10,7 @@ export default defineConfig({
       '/uploads': { target: 'http://localhost:8000', changeOrigin: true },
       '/robots.txt': { target: 'http://localhost:8000', changeOrigin: true },
       '/sitemap.xml': { target: 'http://localhost:8000', changeOrigin: true },
+      '/feed.xml': { target: 'http://localhost:8000', changeOrigin: true },
     },
   },
   preview: {
@@ -19,6 +20,7 @@ export default defineConfig({
       '/uploads': { target: 'http://localhost:8000', changeOrigin: true },
       '/robots.txt': { target: 'http://localhost:8000', changeOrigin: true },
       '/sitemap.xml': { target: 'http://localhost:8000', changeOrigin: true },
+      '/feed.xml': { target: 'http://localhost:8000', changeOrigin: true },
     },
   },
 })
