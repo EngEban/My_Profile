@@ -9,7 +9,7 @@ from app.models import (AdminUser, Project, ResearchItem, Article, Skill, Experi
                         Certification, ContactMessage, MediaAsset, Profile, WebsiteSetting, ActivityLog, CustomPage)
 from app.schemas.content import (ProjectInput, ResearchInput, ArticleInput, SkillInput, ExperienceInput,
                                  EducationInput, CertificationInput, ProfileInput, CustomPageInput)
-from app.services.content import serialize, serialize_many, list_query, create_record, update_record, delete_record, log_activity
+from app.services.content import serialize, serialize_many, list_query, create_record, update_record, delete_record, log_activity, not_deleted, published
 
 router = APIRouter(prefix="/admin", tags=["Admin CMS"], dependencies=[Depends(get_current_admin)])
 
@@ -45,7 +45,7 @@ def _validate_media_refs(db, payload) -> None:
             raise HTTPException(status_code=422, detail="Cover, avatar, social and gallery media must be images")
     related = data.get("related_project_ids") or []
     if related:
-        found = {row[0] for row in db.query(Project.id).filter(Project.id.in_(related)).all()}
+        found = {row[0] for row in not_deleted(db.query(Project.id), Project).filter(Project.id.in_(related)).all()}
         if found != set(related):
             raise HTTPException(status_code=422, detail="One or more related projects do not exist")
 
@@ -69,27 +69,32 @@ def _delete(db, model, record_id, name):
 
 @router.get("/dashboard")
 def dashboard(db: Session = Depends(get_db)):
+    def _count(model, *filters):
+        query = not_deleted(db.query(func.count(model.id)), model)
+        for condition in filters:
+            query = query.filter(condition)
+        return query.scalar() or 0
+
     counts = {
-        "projects": db.query(func.count(Project.id)).scalar() or 0,
-        "published_projects": db.query(func.count(Project.id)).filter(Project.status == "published").scalar() or 0,
-        "draft_projects": db.query(func.count(Project.id)).filter(Project.status == "draft").scalar() or 0,
-        "articles": db.query(func.count(Article.id)).scalar() or 0,
-        "published_articles": db.query(func.count(Article.id)).filter(Article.status == "published").scalar() or 0,
-        "research": db.query(func.count(ResearchItem.id)).scalar() or 0,
-        "messages": db.query(func.count(ContactMessage.id)).scalar() or 0,
-        "unread_messages": db.query(func.count(ContactMessage.id)).filter(ContactMessage.status == "unread").scalar() or 0,
-        "media": db.query(func.count(MediaAsset.id)).scalar() or 0,
-        "pages": db.query(func.count(CustomPage.id)).scalar() or 0,
-        "published_pages": db.query(func.count(CustomPage.id)).filter(CustomPage.status == "published").scalar() or 0,
+        "projects": _count(Project),
+        "published_projects": _count(Project, Project.status == "published"),
+        "draft_projects": _count(Project, Project.status == "draft"),
+        "articles": _count(Article),
+        "published_articles": _count(Article, Article.status == "published"),
+        "research": _count(ResearchItem),
+        "messages": _count(ContactMessage),
+        "unread_messages": _count(ContactMessage, ContactMessage.status == "unread"),
+        "media": _count(MediaAsset),
+        "pages": _count(CustomPage),
+        "published_pages": _count(CustomPage, CustomPage.status == "published"),
     }
     activities = db.query(ActivityLog).order_by(desc(ActivityLog.created_at)).limit(8).all()
-    recent_projects = db.query(Project).order_by(desc(Project.created_at)).limit(5).all()
-    recent_articles = db.query(Article).order_by(desc(Article.created_at)).limit(5).all()
+    recent_projects = not_deleted(db.query(Project), Project).order_by(desc(Project.created_at)).limit(5).all()
+    recent_articles = not_deleted(db.query(Article), Article).order_by(desc(Article.created_at)).limit(5).all()
     profile = db.query(Profile).first()
     avatar_exists = bool(profile and profile.avatar_media_id and db.get(MediaAsset, profile.avatar_media_id))
     cv_exists = bool(profile and profile.cv_media_id and db.get(MediaAsset, profile.cv_media_id))
-    published_case_study = db.query(Project).filter(
-        Project.status == "published",
+    published_case_study = published(db.query(Project), Project).filter(
         Project.cover_media_id.is_not(None),
         or_(func.trim(Project.contribution) != "", func.trim(Project.contribution_ar) != ""),
         or_(func.trim(Project.results) != "", func.trim(Project.results_ar) != ""),
@@ -101,7 +106,7 @@ def dashboard(db: Session = Depends(get_db)):
     has_contact = bool(profile and (profile.email or profile.phone or has_social_contact))
     seo_rows = []
     for _model in (Project, ResearchItem, Article, CustomPage):
-        seo_rows += db.query(_model.seo_title, _model.seo_description).filter(_model.status == "published").all()
+        seo_rows += published(db.query(_model.seo_title, _model.seo_description), _model).all()
     seo_metadata_complete = bool(seo_rows) and all(
         bool((title or "").strip() and (desc or "").strip()) for title, desc in seo_rows
     )
@@ -324,7 +329,7 @@ def messages(status: str | None = Query(default=None, pattern="^(unread|read|arc
 @router.patch("/messages/{record_id}")
 def update_message_status(record_id: int, status: str = Query(..., pattern="^(unread|read|archived)$"), db: Session = Depends(get_db)):
     message = db.get(ContactMessage, record_id)
-    if not message:
+    if not message or message.deleted_at is not None:
         raise HTTPException(status_code=404, detail="Message not found")
     message.status = status
     log_activity(db, "updated", "message", message.id, f"Message marked {status}")

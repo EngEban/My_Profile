@@ -363,7 +363,7 @@ class AgentLlmUsage(Base):
 class AgentLead(TimestampMixin, Base):
     __tablename__ = "agent_leads"
     id: Mapped[int] = mapped_column(primary_key=True)
-    session_id: Mapped[int] = mapped_column(ForeignKey("agent_sessions.id", ondelete="CASCADE"), index=True, nullable=False)
+    session_id: Mapped[int | None] = mapped_column(ForeignKey("agent_sessions.id", ondelete="SET NULL"), index=True)
     name: Mapped[str] = mapped_column(String(160), default="", nullable=False)
     contact: Mapped[str] = mapped_column(String(255), default="", nullable=False)
     request_type: Mapped[str] = mapped_column(String(160), default="", nullable=False)
@@ -375,3 +375,10 @@ class AgentLead(TimestampMixin, Base):
     seriousness: Mapped[str] = mapped_column(String(20), default="partial", nullable=False)
     status: Mapped[str] = mapped_column(String(30), default="new", index=True, nullable=False)
     draft_reply: Mapped[str] = mapped_column(Text, default="", nullable=False)
+
+
+class RetentionState(Base):
+    """Singleton claim row so daily retention runs once across workers."""
+    __tablename__ = "retention_state"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

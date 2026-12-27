@@ -12,12 +12,12 @@ from app.core.config import settings
 from app.db.session import engine, SessionLocal, get_db
 from app import models  # noqa: F401 - register model metadata
 from app.api import auth, admin, public, media, agent
-from app.models import AdminUser, Project, ResearchItem, Article, CustomPage, WebsiteSetting, ContactMessage, ActivityLog, AgentSession
+from app.models import AdminUser, Project, ResearchItem, Article, CustomPage, WebsiteSetting
+from app.services.content import published
 from sqlalchemy.orm import Session
 from app.core.security import hash_password
 from xml.sax.saxutils import escape
 from urllib.parse import quote
-from datetime import datetime, timedelta, timezone
 
 logger = logging.getLogger("portfolio.api")
 
@@ -35,22 +35,22 @@ async def lifespan(app: FastAPI):
                 logger.warning("Bootstrap admin created from environment; remove ADMIN_EMAIL/ADMIN_PASSWORD now.")
         finally:
             db.close()
-    # Retention: prune old contact PII and activity logs (configurable days).
-    try:
-        db = SessionLocal()
-        try:
-            now = datetime.now(timezone.utc)
-            db.query(ContactMessage).filter(
-                ContactMessage.created_at < now - timedelta(days=settings.contact_retention_days)).delete(synchronize_session=False)
-            db.query(ActivityLog).filter(
-                ActivityLog.created_at < now - timedelta(days=settings.activity_retention_days)).delete(synchronize_session=False)
-            db.query(AgentSession).filter(
-                AgentSession.created_at < now - timedelta(days=settings.agent_retention_days)).delete(synchronize_session=False)
-            db.commit()
-        finally:
-            db.close()
-    except Exception:
-        logger.exception("Retention cleanup failed")
+    # Retention: daily purge claimed atomically so multiple workers are safe.
+    async def _retention_worker():
+        from app.services.retention import run_retention_if_due
+        while True:
+            try:
+                db = SessionLocal()
+                try:
+                    await asyncio.to_thread(run_retention_if_due, db)
+                finally:
+                    db.close()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("Retention cleanup failed")
+            await asyncio.sleep(settings.retention_poll_seconds)
+    retention_worker = asyncio.create_task(_retention_worker())
     # Notification outbox worker: sends queued email outside public requests.
     async def _outbox_worker():
         from app.services.notifications import process_outbox_once
@@ -71,10 +71,12 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         worker.cancel()
-        try:
-            await worker
-        except asyncio.CancelledError:
-            pass
+        retention_worker.cancel()
+        for task in (worker, retention_worker):
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
 
 
 _docs_enabled = settings.environment in {"development", "test"}
@@ -164,7 +166,7 @@ def sitemap_xml(db: Session = Depends(get_db)):
         ):
             entries.append((f"/{language}{path}", frequency, priority, None, path or "/"))
     for model, prefix in ((Project, "/projects/"), (ResearchItem, "/research/"), (Article, "/blog/"), (CustomPage, "/pages/")):
-        rows = db.query(model.slug, model.updated_at).filter(model.status == "published").all()
+        rows = published(db.query(model.slug, model.updated_at), model).all()
         for slug, updated_at in rows:
             shared_path = f"{prefix}{quote(slug, safe='')}"
             for language in languages:
@@ -193,7 +195,7 @@ def sitemap_xml(db: Session = Depends(get_db)):
 @app.get("/feed.xml", include_in_schema=False)
 def articles_feed(db: Session = Depends(get_db)):
     base_url = settings.public_site_url.rstrip("/")
-    rows = db.query(Article).filter(Article.status == "published").order_by(Article.created_at.desc()).limit(50).all()
+    rows = published(db.query(Article), Article).order_by(Article.created_at.desc()).limit(50).all()
     items = "".join(
         "<item>"
         f"<title>{escape(row.title or '')}</title>"
