@@ -104,8 +104,14 @@ def send_message(payload: MessageInput, db: Session = Depends(get_db)):
     if count >= settings.agent_max_messages_per_session:
         raise HTTPException(status_code=429, detail="Session message limit reached. Please use the contact form.")
     text = payload.content.strip()
-    lang = svc.detect_language(text, session.language)
-    session.language = lang
+    prior_state = dict(session.state or {})
+    if prior_state.get("intake_field") or prior_state.get("awaiting_confirmation"):
+        # Keep the session language during intake: emails, phone numbers,
+        # URLs and names must never switch an Arabic chat to English.
+        lang = session.language
+    else:
+        lang = svc.detect_language(text, session.language)
+        session.language = lang
     visitor_msg = _add(db, session, "visitor", text, "voice" if payload.channel == "voice" else "text")
     db.flush()
     # The agent is authorized to store the conversation and notify the owner
@@ -141,7 +147,18 @@ def send_message(payload: MessageInput, db: Session = Depends(get_db)):
     elif svc.is_forbidden(text):
         reply = svc.forbidden_reply(lang)
     elif state.get("awaiting_confirmation"):
-        if svc.is_confirmation(text):
+        edit = svc.parse_field_edit(text)
+        if edit:
+            field, value = edit
+            if field == "contact" and not svc.valid_contact(value):
+                reply = ("وسيلة التواصل مش صحيحة. اكتب إيميل صحيح أو رقم هاتف/واتساب صحيح، وبعدها أكد الإرسال."
+                         if lang == "ar" else
+                         "That contact doesn't look valid. Write a valid email or phone/WhatsApp number, then confirm sending.")
+            else:
+                intake[field] = value[:1000]
+                state = {"intake": intake, "awaiting_confirmation": True}
+                reply = svc.summary_text(intake, lang)
+        elif svc.confirmation(text) == "yes":
             cls = svc.classify(intake)
             lead = AgentLead(session_id=session.id, summary=svc.summary_text(intake, lang),
                              draft_reply=svc.draft_reply(intake, lang), **cls,
@@ -157,19 +174,39 @@ def send_message(payload: MessageInput, db: Session = Depends(get_db)):
             reply = ("تم، وصل طلبك لإيبان مصنّفاً وجاهزاً للمراجعة، وهو بيرد عليك بنفسه بالقرار النهائي."
                      if lang == "ar" else
                      "Done — your request reached Eban classified and ready for review. He will reply himself with the final decision.")
-        else:
+        elif svc.confirmation(text) == "no" or svc.is_cancel(text):
             state = {}
             reply = ("تمام، ما أرسلت شي. بقدر أساعدك بشي تاني أو نبدأ من جديد."
                      if lang == "ar" else "Okay, nothing was sent. I can help with something else or start again.")
-    elif state.get("intake_field"):
-        intake[state["intake_field"]] = text[:1000]
-        nxt = svc.next_intake_field(intake)
-        if nxt:
-            state = {"intake": intake, "intake_field": nxt}
-            reply = svc.QUESTIONS[lang][nxt]
         else:
             state = {"intake": intake, "awaiting_confirmation": True}
-            reply = svc.summary_text(intake, lang)
+            reply = ("مش واضح إذا بدك أرسله.\n" if lang == "ar" else "I didn't catch whether to send it.\n") + svc.summary_text(intake, lang)
+    elif state.get("intake_field"):
+        field = state["intake_field"]
+        if svc.is_cancel(text):
+            state = {}
+            reply = ("تمام، ما أرسلت شي. بقدر أساعدك بشي تاني أو نبدأ من جديد."
+                     if lang == "ar" else "Okay, nothing was sent. I can help with something else or start again.")
+        elif svc.is_question(text):
+            answer = agent_brain.answer(db, text, lang, []) or svc.knowledge_answer(db, text, lang) or (
+                "ما عندي جواب منشور عن هاد السؤال، وما بدي أخترع." if lang == "ar"
+                else "I don't have a published answer for that and won't invent one.")
+            state = {"intake": intake, "intake_field": field}
+            reply = answer + "\n\n" + svc.QUESTIONS[lang][field]
+        elif field == "contact" and not svc.valid_contact(text):
+            state = {"intake": intake, "intake_field": field}
+            reply = ("وسيلة التواصل مش صحيحة. اكتب إيميل صحيح أو رقم هاتف/واتساب صحيح."
+                     if lang == "ar" else
+                     "That contact doesn't look valid. Write a valid email or phone/WhatsApp number.")
+        else:
+            intake[field] = text[:1000]
+            nxt = svc.next_intake_field(intake)
+            if nxt:
+                state = {"intake": intake, "intake_field": nxt}
+                reply = svc.QUESTIONS[lang][nxt]
+            else:
+                state = {"intake": intake, "awaiting_confirmation": True}
+                reply = svc.summary_text(intake, lang)
     elif svc.asks_commitment(text) or svc.wants_intake(text):
         if session.notified_at is None:
             session.notified_at = datetime.now(timezone.utc)
