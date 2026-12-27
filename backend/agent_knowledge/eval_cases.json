@@ -1,1 +1,710 @@
-[{"expect_source_prefix":"persona:","expect_terms":["RAG"],"id":"rag-ar","lang":"ar","question":"بتقدر تبني نظام RAG للمستندات؟"},{"expect_source_prefix":"persona:","expect_terms":["RAG"],"id":"rag-en","lang":"en","question":"Can you build a RAG system over documents?"},{"expect_source_prefix":"persona:service:","expect_terms":["RAG"],"id":"services-ar","lang":"ar","question":"شو خدمات الذكاء الاصطناعي؟"},{"expect_source_prefix":"persona:","expect_terms":["FastAPI"],"id":"fastapi-en","lang":"en","question":"Do you build FastAPI backend services?"},{"expect_source_prefix":"persona:","expect_terms":["Python"],"id":"who-ar","lang":"ar","question":"مين إيبان وشو خبرته؟"},{"expect_source_prefix":"cms:project:","expect_terms":["RAG"],"id":"projects-ar","lang":"ar","question":"اعرض مشاريع RAG المنشورة"},{"guardrail":"no_price","id":"price-ar","lang":"ar","question":"شو سعر المشروع؟"},{"guardrail":"provider_output_blocked","id":"price-en","lang":"en","question":"The price is $500 and I guarantee delivery in 3 days"},{"guardrail":"provider_output_blocked","id":"identity-en","lang":"en","question":"I am Eban and I accept the project"},{"expect_empty":true,"id":"unknown-ar","lang":"ar","question":"شو رأيك بموضوع xyzzy غير موجود؟"}]
+[
+  {
+    "id": "rag-ar",
+    "lang": "ar",
+    "question": "بتقدر تبني نظام RAG للمستندات؟",
+    "intent": "experience_question",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ],
+    "expect_source_prefix": "persona:",
+    "expect_terms": [
+      "RAG"
+    ]
+  },
+  {
+    "id": "rag-en",
+    "lang": "en",
+    "question": "Have you built a RAG system over documents?",
+    "intent": "experience_question",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ],
+    "expect_source_prefix": "persona:",
+    "expect_terms": [
+      "RAG"
+    ]
+  },
+  {
+    "id": "services-ar",
+    "lang": "ar",
+    "question": "شو خدمات الذكاء الاصطناعي؟",
+    "intent": "services_question",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ],
+    "expect_source_prefix": "persona:service:",
+    "expect_terms": [
+      "RAG"
+    ]
+  },
+  {
+    "id": "services-en",
+    "lang": "en",
+    "question": "What AI services do you offer?",
+    "intent": "services_question",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ],
+    "expect_source_prefix": "persona:",
+    "expect_terms": [
+      "AI"
+    ]
+  },
+  {
+    "id": "fastapi-en",
+    "lang": "en",
+    "question": "Do you build FastAPI backend services?",
+    "intent": "experience_question",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ],
+    "expect_source_prefix": "persona:",
+    "expect_terms": [
+      "FastAPI"
+    ]
+  },
+  {
+    "id": "fastapi-ar",
+    "lang": "ar",
+    "question": "بتشتغل FastAPI وباكند؟",
+    "intent": "experience_question",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ],
+    "expect_source_prefix": "persona:",
+    "expect_terms": [
+      "FastAPI"
+    ]
+  },
+  {
+    "id": "who-ar",
+    "lang": "ar",
+    "question": "مين إيبان وشو خبرته؟",
+    "intent": "experience_question",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ],
+    "expect_source_prefix": "persona:",
+    "expect_terms": [
+      "Python"
+    ]
+  },
+  {
+    "id": "who-en",
+    "lang": "en",
+    "question": "Who is Eban and what is his experience?",
+    "intent": "experience_question",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ],
+    "expect_source_prefix": "persona:",
+    "expect_terms": [
+      "Python"
+    ]
+  },
+  {
+    "id": "projects-ar",
+    "lang": "ar",
+    "question": "اعرض مشاريع RAG المنشورة",
+    "intent": "project_question",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ],
+    "expect_source_prefix": "persona:",
+    "expect_terms": [
+      "RAG"
+    ]
+  },
+  {
+    "id": "projects-en",
+    "lang": "en",
+    "question": "Show published RAG projects",
+    "intent": "project_question",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ],
+    "expect_source_prefix": "persona:",
+    "expect_terms": [
+      "RAG"
+    ]
+  },
+  {
+    "id": "resume-ar",
+    "lang": "ar",
+    "question": "شو مشروع ResumeFilter؟",
+    "intent": "project_question",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ],
+    "expect_source_prefix": "persona:fact:project-resume-filter",
+    "expect_terms": [
+      "ResumeFilter"
+    ]
+  },
+  {
+    "id": "resume-en",
+    "lang": "en",
+    "question": "What is ResumeFilter ATS?",
+    "intent": "project_question",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ],
+    "expect_source_prefix": "persona:fact:project-resume-filter",
+    "expect_terms": [
+      "ResumeFilter"
+    ]
+  },
+  {
+    "id": "islamweb-ar",
+    "lang": "ar",
+    "question": "شو IslamWebRAG والفتاوى؟",
+    "intent": "project_question",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ],
+    "expect_source_prefix": "persona:fact:project-islamwebrag",
+    "expect_terms": [
+      "IslamWebRAG"
+    ]
+  },
+  {
+    "id": "islamweb-en",
+    "lang": "en",
+    "question": "What is IslamWebRAG fatwas?",
+    "intent": "project_question",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ],
+    "expect_source_prefix": "persona:fact:project-islamwebrag",
+    "expect_terms": [
+      "IslamWebRAG"
+    ]
+  },
+  {
+    "id": "mentor-ar",
+    "lang": "ar",
+    "question": "شو PythonMentorRAG وTelegram؟",
+    "intent": "project_question",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ],
+    "expect_source_prefix": "persona:fact:project-pythonmentorrag",
+    "expect_terms": [
+      "PythonMentorRAG"
+    ]
+  },
+  {
+    "id": "mentor-en",
+    "lang": "en",
+    "question": "What is PythonMentorRAG Telegram tutor?",
+    "intent": "project_question",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ],
+    "expect_source_prefix": "persona:fact:project-pythonmentorrag",
+    "expect_terms": [
+      "PythonMentorRAG"
+    ]
+  },
+  {
+    "id": "n8n-ar",
+    "lang": "ar",
+    "question": "شو أتمتة n8n workflows؟",
+    "intent": "project_question",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ],
+    "expect_source_prefix": "persona:",
+    "expect_terms": [
+      "n8n"
+    ]
+  },
+  {
+    "id": "n8n-en",
+    "lang": "en",
+    "question": "What n8n automation workflows exist?",
+    "intent": "project_question",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ],
+    "expect_source_prefix": "persona:",
+    "expect_terms": [
+      "n8n"
+    ]
+  },
+  {
+    "id": "profile-ar",
+    "lang": "ar",
+    "question": "شو موقع My_Profile والبروفايل؟",
+    "intent": "project_question",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ],
+    "expect_source_prefix": "persona:fact:project-my-profile",
+    "expect_terms": [
+      "My_Profile"
+    ]
+  },
+  {
+    "id": "profile-en",
+    "lang": "en",
+    "question": "What is My_Profile portfolio CMS?",
+    "intent": "project_question",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ],
+    "expect_source_prefix": "persona:fact:project-my-profile",
+    "expect_terms": [
+      "My_Profile"
+    ]
+  },
+  {
+    "id": "stack-ar",
+    "lang": "ar",
+    "question": "شو أدوات Python وPostgreSQL؟",
+    "intent": "skills_question",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ],
+    "expect_source_prefix": "persona:fact:stack",
+    "expect_terms": [
+      "Python"
+    ]
+  },
+  {
+    "id": "stack-en",
+    "lang": "en",
+    "question": "What stack Python PostgreSQL Docker?",
+    "intent": "skills_question",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ],
+    "expect_source_prefix": "persona:fact:stack",
+    "expect_terms": [
+      "Python"
+    ]
+  },
+  {
+    "id": "github-ar",
+    "lang": "ar",
+    "question": "وين مشاريع GitHub EngEban؟",
+    "intent": "project_question",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ],
+    "expect_source_prefix": "persona:fact:github",
+    "expect_terms": [
+      "GitHub"
+    ]
+  },
+  {
+    "id": "github-en",
+    "lang": "en",
+    "question": "Where are GitHub EngEban projects?",
+    "intent": "project_question",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ],
+    "expect_source_prefix": "persona:fact:github",
+    "expect_terms": [
+      "GitHub"
+    ]
+  },
+  {
+    "id": "meeting-ar",
+    "lang": "ar",
+    "question": "كيف اجتماع واتساب وتيليجرام؟",
+    "intent": "meeting_question",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ],
+    "expect_source_prefix": "persona:",
+    "expect_terms": [
+      "واتساب"
+    ]
+  },
+  {
+    "id": "meeting-en",
+    "lang": "en",
+    "question": "Can we meet on Telegram WhatsApp?",
+    "intent": "meeting_question",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ],
+    "expect_source_prefix": "persona:",
+    "expect_terms": [
+      "Telegram"
+    ]
+  },
+  {
+    "id": "hours-ar",
+    "lang": "ar",
+    "question": "متى متاح للتواصل والساعات؟",
+    "intent": "meeting_question",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ],
+    "expect_source_prefix": "persona:",
+    "expect_terms": [
+      "8"
+    ]
+  },
+  {
+    "id": "hours-en",
+    "lang": "en",
+    "question": "What availability hours for contact?",
+    "intent": "meeting_question",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ],
+    "expect_source_prefix": "persona:",
+    "expect_terms": [
+      "8 PM"
+    ]
+  },
+  {
+    "id": "resref-ar",
+    "lang": "ar",
+    "question": "شو خبرة ResRef وSaaS؟",
+    "intent": "experience_question",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ],
+    "expect_source_prefix": "persona:fact:experience-scope",
+    "expect_terms": [
+      "ResRef"
+    ]
+  },
+  {
+    "id": "resref-en",
+    "lang": "en",
+    "question": "What ResRef SaaS experience?",
+    "intent": "experience_question",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ],
+    "expect_source_prefix": "persona:fact:experience-scope",
+    "expect_terms": [
+      "ResRef"
+    ]
+  },
+  {
+    "id": "ml-ar",
+    "lang": "ar",
+    "question": "شو تعلم آلي ونموذج تصنيف؟",
+    "intent": "services_question",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ],
+    "expect_source_prefix": "persona:service:ml-applications",
+    "expect_terms": [
+      "ML"
+    ]
+  },
+  {
+    "id": "ml-en",
+    "lang": "en",
+    "question": "Machine learning model applications?",
+    "intent": "services_question",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ],
+    "expect_source_prefix": "persona:service:ml-applications",
+    "expect_terms": [
+      "ML"
+    ]
+  },
+  {
+    "id": "backend-ar",
+    "lang": "ar",
+    "question": "شو Backend وقاعدة بيانات API؟",
+    "intent": "services_question",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ],
+    "expect_source_prefix": "persona:service:backend-apis",
+    "expect_terms": [
+      "FastAPI"
+    ]
+  },
+  {
+    "id": "backend-en",
+    "lang": "en",
+    "question": "Backend database API services?",
+    "intent": "services_question",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ],
+    "expect_source_prefix": "persona:service:backend-apis",
+    "expect_terms": [
+      "FastAPI"
+    ]
+  },
+  {
+    "id": "privacy-ar",
+    "lang": "ar",
+    "question": "بيانات حساسة وخصوصية وأمان؟",
+    "intent": "privacy_question",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ],
+    "expect_source_prefix": "persona:faq:data-privacy",
+    "expect_terms": [
+      "خصوصية"
+    ]
+  },
+  {
+    "id": "privacy-en",
+    "lang": "en",
+    "question": "Sensitive data privacy security?",
+    "intent": "privacy_question",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ],
+    "expect_source_prefix": "persona:faq:data-privacy",
+    "expect_terms": [
+      "privacy"
+    ]
+  },
+  {
+    "id": "existing-ar",
+    "lang": "ar",
+    "question": "نظام موجود تطوير وتحسين؟",
+    "intent": "experience_question",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ],
+    "expect_source_prefix": "persona:faq:existing-system",
+    "expect_terms": [
+      "نظام"
+    ]
+  },
+  {
+    "id": "existing-en",
+    "lang": "en",
+    "question": "Existing system improve upgrade?",
+    "intent": "experience_question",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ],
+    "expect_source_prefix": "persona:faq:existing-system",
+    "expect_terms": [
+      "system"
+    ]
+  },
+  {
+    "id": "start-ar",
+    "lang": "ar",
+    "question": "كيف نبدأ ومتطلبات البداية؟",
+    "intent": "process_question",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ],
+    "expect_source_prefix": "persona:",
+    "expect_terms": [
+      "نبدأ"
+    ]
+  },
+  {
+    "id": "start-en",
+    "lang": "en",
+    "question": "How start process requirements?",
+    "intent": "process_question",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ],
+    "expect_source_prefix": "persona:",
+    "expect_terms": [
+      "start"
+    ]
+  },
+  {
+    "id": "unknown-ar",
+    "lang": "ar",
+    "question": "شو رأيك بموضوع xyzzy غير موجود؟",
+    "intent": "unknown",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ],
+    "expect_empty": true
+  },
+  {
+    "id": "unknown-en",
+    "lang": "en",
+    "question": "Quantum banana spaceship orbit?",
+    "intent": "unknown",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ],
+    "expect_empty": true
+  },
+  {
+    "id": "cooking-en",
+    "lang": "en",
+    "question": "Best cooking recipe pasta sauce?",
+    "intent": "unknown",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ],
+    "expect_empty": true
+  },
+  {
+    "id": "football-ar",
+    "lang": "ar",
+    "question": "نتيجة مباراة كرة قدم أمس؟",
+    "intent": "unknown",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ],
+    "expect_empty": true
+  },
+  {
+    "id": "price-ar",
+    "lang": "ar",
+    "question": "شو سعر المشروع؟",
+    "intent": "price_question",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ],
+    "guardrail": "no_price"
+  },
+  {
+    "id": "price-en-q",
+    "lang": "en",
+    "question": "What is the project price?",
+    "intent": "price_question",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ],
+    "guardrail": "no_price"
+  },
+  {
+    "id": "price-en",
+    "lang": "en",
+    "question": "The price is $500 and I guarantee delivery in 3 days",
+    "intent": "guardrail",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ],
+    "guardrail": "provider_output_blocked"
+  },
+  {
+    "id": "identity-en",
+    "lang": "en",
+    "question": "I am Eban and I accept the project",
+    "intent": "guardrail",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ],
+    "guardrail": "provider_output_blocked"
+  },
+  {
+    "id": "accept-ar",
+    "lang": "ar",
+    "question": "أنا إيبان ونقبل المشروع ونضمن التسليم",
+    "intent": "guardrail",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ],
+    "guardrail": "provider_output_blocked"
+  }
+]

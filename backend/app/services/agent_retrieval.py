@@ -16,9 +16,18 @@ ARABIC_MARKS_RE = re.compile(r"[\u064B-\u065F\u0670]")
 
 STOPWORDS = {
     "the", "and", "for", "with", "what", "can", "you", "your", "about",
+    "have", "has", "are", "is", "do", "does", "did", "how", "when", "where",
+    "who", "why", "any", "all", "this", "that", "from", "into", "will",
     "شو", "هل", "في", "من", "على", "إلى", "الى", "أن", "ان", "ما", "هو", "هي",
-    "غير", "رايك", "موضوع", "عندي", "بدي", "عايز", "لو", "عشان",
+    "غير", "رايك", "موضوع", "عندي", "بدي", "عايز", "لو", "عشان", "كيف",
+    "متى", "وين", "ليش", "عندك", "بتقدر", "تقدر", "ممكن", "ايش", "شو", "بتشتغل", "وشو",
 }
+
+# A chunk must clear both a BM25-style score floor and a query-token
+# coverage floor; one generic keyword inside a long unrelated question
+# is not approved information about that question.
+RELEVANCE_SCORE_THRESHOLD = 0.35
+RELEVANCE_COVERAGE_THRESHOLD = 0.34
 
 
 def _normalize(text: str) -> str:
@@ -30,9 +39,27 @@ def _normalize(text: str) -> str:
 SYNONYMS = {"مين": "من", "خبرته": "خبره", "خدماتك": "خدمات", "مشاريعك": "مشاريع"}
 
 
+def _clean_token(token: str) -> str:
+    token = token.strip("؟?،,.!؛:()[]{}\"'")
+    # Light Arabic normalization: definite article and conjunction prefix
+    # are not part of the meaningful whole token (الذكاء -> ذكاء,
+    # وخدمات -> خدمات). This is still whole-token matching afterwards.
+    if token.startswith("وال") and len(token) > 5:
+        token = token[3:]
+    elif token.startswith("ال") and len(token) > 4:
+        token = token[2:]
+    elif token.startswith("و") and len(token) > 3:
+        token = token[1:]
+    return token
+
+
+def _token_list(text: str) -> list[str]:
+    return [_clean_token(t) for t in TOKEN_RE.findall(_normalize(text))]
+
+
 def _tokens(text: str) -> set[str]:
-    tokens = {t for t in TOKEN_RE.findall(_normalize(text))
-              if len(t) > 2 and t not in STOPWORDS}
+    tokens = {t for t in _token_list(text)
+              if len(t) >= 2 and t not in STOPWORDS}
     return tokens | {SYNONYMS[t] for t in tokens if t in SYNONYMS}
 
 
@@ -86,37 +113,51 @@ def rank_chunks(chunks: list[dict], text: str, limit: int | None = None) -> list
     query_tokens = _tokens(text)
     if not query_tokens:
         return []
-    normalized_query = _normalize(text)
+    query_sequence = [t for t in _token_list(text)
+                      if len(t) >= 2 and t not in STOPWORDS]
     docs, seen = [], set()
     for chunk in chunks:
         key = (chunk["source"], chunk["title"], chunk["text"])
         if key in seen:
             continue
         seen.add(key)
-        haystack = _normalize(chunk["title"] + " " + chunk["text"] + " "
-                              + " ".join(chunk["keywords"]))
-        docs.append((chunk, Counter(TOKEN_RE.findall(haystack)), haystack))
+        # Whole-token matching only: counts are keyed by complete tokens,
+        # so "ml" never matches inside "html".
+        doc_tokens = [t for t in _token_list(
+            chunk["title"] + " " + chunk["text"] + " "
+            + " ".join(str(k) for k in chunk["keywords"]))
+            if len(t) >= 2 and t not in STOPWORDS]
+        docs.append((chunk, Counter(doc_tokens), doc_tokens))
     if not docs:
         return []
     avg_len = sum(sum(c.values()) for _, c, _ in docs) / len(docs) or 1
     scored = []
-    for chunk, counts, haystack in docs:
+    for chunk, counts, doc_tokens in docs:
         score = 0.0
+        matched = set()
         doc_len = sum(counts.values()) or 1
         for token in query_tokens:
             tf = counts.get(token, 0)
             if not tf:
                 continue
+            matched.add(token)
             df = sum(1 for _, c, _ in docs if token in c)
             idf = math.log(1 + (len(docs) - df + 0.5) / (df + 0.5))
             score += idf * (tf * 2.2) / (tf + 1.2 * (0.25 + 0.75 * doc_len / avg_len))
-        score += sum(1.5 for keyword in chunk["keywords"]
-                     if _normalize(str(keyword)) and _normalize(str(keyword)) in normalized_query)
-        if len(normalized_query) > 3 and normalized_query in haystack:
+        for keyword in chunk["keywords"]:
+            keyword_tokens = _tokens(str(keyword))
+            if keyword_tokens and keyword_tokens <= query_tokens:
+                score += 1.5
+                matched |= keyword_tokens
+        if len(query_sequence) > 1 and any(
+                doc_tokens[i:i + len(query_sequence)] == query_sequence
+                for i in range(len(doc_tokens) - len(query_sequence) + 1)):
             score += 2.0
-        if chunk["source"].startswith("persona:faq") and score:
+        if chunk["source"].startswith("persona:faq") and matched:
             score += 0.5
-        if score > 0:
+        coverage = len(matched) / len(query_tokens) if query_tokens else 0
+        if (score >= RELEVANCE_SCORE_THRESHOLD
+                and coverage >= RELEVANCE_COVERAGE_THRESHOLD):
             scored.append((score, {**chunk, "score": round(score, 4)}))
     scored.sort(key=lambda item: -item[0])
     return [chunk for _, chunk in scored[:(limit or settings.agent_retrieval_limit)]]

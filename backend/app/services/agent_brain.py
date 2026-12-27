@@ -6,6 +6,7 @@ Provider completion stays here so existing monkeypatch points
 """
 import http.client
 import json
+import logging
 import time
 import urllib.error
 import urllib.request
@@ -19,7 +20,9 @@ from app.services.agent_retrieval import (  # noqa: F401
     ARABIC_MARKS_RE, STOPWORDS, TOKEN_RE, _normalize, _tokens, all_chunks,
     cms_chunks, rank_chunks, retrieve,
 )
-from app.services.agent_tools import TOOL_DEFINITIONS, execute_tool
+from app.services.agent_tools import TOOL_DEFINITIONS, ToolContext, execute_tool
+
+logger = logging.getLogger("app.agent.llm")
 from app.services.agent_text import is_forbidden
 
 
@@ -52,7 +55,14 @@ def _provider_chat(messages: list[dict], tools: list[dict] | None = None,
                 timeout=settings.agent_llm_timeout_seconds if timeout is None else timeout) as response:
             data = json.loads(response.read().decode("utf-8"))
         message = data["choices"][0]["message"]
-        return message if isinstance(message, dict) else None
+        if not isinstance(message, dict):
+            return None
+        usage = data.get("usage")
+        if isinstance(usage, dict):
+            message = {**message, "_usage": {
+                k: usage.get(k) for k in
+                ("prompt_tokens", "completion_tokens", "total_tokens")}}
+        return message
     except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException,
                 KeyError, IndexError, TypeError, ValueError):
         return None
@@ -106,6 +116,7 @@ def prepare_answer(db, text: str, lang: str, history: list[dict] | None = None) 
                     "\nIf you'd like, tell me your goal and I'll prepare your request for Eban; he makes the final decision.")
             fallback = head + "\n" + "\n".join(lines) + tail
     return {"chunks": chunks, "snapshot": snapshot, "messages": messages, "fallback": fallback,
+            "tool_context": ToolContext(),
             "llm_available": bool(settings.agent_llm_enabled and settings.agent_llm_api_key
                                   and settings.agent_llm_model)}
 
@@ -119,53 +130,89 @@ def complete_prepared(prepared: dict, lang: str, *, allow_provider: bool = True,
     reserve_provider_call (when given) is charged before every provider
     request, not once per turn.
     """
-    if allow_provider and prepared.get("llm_available"):
-        deadline = time.monotonic() + settings.agent_llm_timeout_seconds
-        messages = list(prepared["messages"])
-        snapshot = prepared.get("snapshot") or prepared.get("chunks") or []
-        approved = [c["text"] for c in snapshot]
-        for _ in range(max(1, settings.agent_llm_max_tool_rounds) + 1):
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                break
-            if reserve_provider_call is not None and not reserve_provider_call():
-                break
-            try:
+    started = time.monotonic()
+    tool_names: list[str] = []
+    usage: dict = {}
+    fallback_reason = "provider_disabled"
+    try:
+        if allow_provider and prepared.get("llm_available"):
+            fallback_reason = "provider_error"
+            deadline = time.monotonic() + settings.agent_llm_timeout_seconds
+            messages = list(prepared["messages"])
+            snapshot = prepared.get("snapshot") or prepared.get("chunks") or []
+            approved = [c["text"] for c in snapshot]
+            context = prepared.get("tool_context")
+            if context is None:
+                context = ToolContext()
+                prepared["tool_context"] = context
+            for _ in range(max(1, settings.agent_llm_max_tool_rounds) + 1):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    fallback_reason = "timeout"
+                    break
+                if reserve_provider_call is not None and not reserve_provider_call():
+                    fallback_reason = "daily_cap"
+                    break
                 try:
-                    message = _provider_reply(messages, tools=TOOL_DEFINITIONS,
-                                              timeout=remaining)
-                except TypeError:  # legacy monkeypatched provider signature
                     try:
-                        message = _provider_reply(messages, tools=TOOL_DEFINITIONS)
-                    except TypeError:
-                        message = _provider_reply(messages)
-            except Exception:
-                # Any provider failure falls back deterministically; it must
-                # never break or block the conversation.
-                break
-            if isinstance(message, str):
-                message = {"content": message}
-            if not message:
-                break
-            tool_calls = message.get("tool_calls") or []
-            if not tool_calls:
-                reply = sanitize_reply(message.get("content") or "", lang,
-                                       approved_texts=approved)
-                if reply:
-                    return reply
-                break
-            messages.append({"role": "assistant", "content": message.get("content"),
-                             "tool_calls": tool_calls})
-            for call in tool_calls[:4]:
-                function = call.get("function") or {}
-                try:
-                    args = json.loads(function.get("arguments") or "{}")
-                except (TypeError, ValueError):
-                    args = {}
-                messages.append({
-                    "role": "tool", "tool_call_id": call.get("id") or "tool",
-                    "content": execute_tool(function.get("name") or "", args, snapshot)})
-    return prepared.get("fallback")
+                        message = _provider_reply(messages, tools=TOOL_DEFINITIONS,
+                                                  timeout=remaining)
+                    except TypeError:  # legacy monkeypatched provider signature
+                        try:
+                            message = _provider_reply(messages, tools=TOOL_DEFINITIONS)
+                        except TypeError:
+                            message = _provider_reply(messages)
+                except Exception:
+                    # Any provider failure falls back deterministically; it
+                    # must never break or block the conversation.
+                    fallback_reason = "provider_error"
+                    break
+                if isinstance(message, str):
+                    message = {"content": message}
+                if not message:
+                    fallback_reason = "provider_error"
+                    break
+                if isinstance(message.get("_usage"), dict):
+                    for key, value in message["_usage"].items():
+                        if isinstance(value, int):
+                            usage[key] = usage.get(key, 0) + value
+                tool_calls = message.get("tool_calls") or []
+                if not tool_calls:
+                    reply = sanitize_reply(message.get("content") or "", lang,
+                                           approved_texts=approved)
+                    if reply:
+                        fallback_reason = "none"
+                        return reply
+                    fallback_reason = "sanitized_empty"
+                    break
+                messages.append({"role": "assistant", "content": message.get("content"),
+                                 "tool_calls": tool_calls})
+                for call in tool_calls[:4]:
+                    function = call.get("function") or {}
+                    tool_name = function.get("name") or ""
+                    tool_names.append(tool_name)
+                    try:
+                        args = json.loads(function.get("arguments") or "{}")
+                    except (TypeError, ValueError):
+                        args = {}
+                    messages.append({
+                        "role": "tool", "tool_call_id": call.get("id") or "tool",
+                        "content": execute_tool(tool_name, args, snapshot,
+                                                context=context)})
+            else:
+                fallback_reason = "tool_round_limit"
+        return prepared.get("fallback")
+    finally:
+        # Metrics only: never message text, contact details, or other PII.
+        logger.info(
+            "agent_llm model=%s latency_ms=%d prompt_tokens=%s "
+            "completion_tokens=%s total_tokens=%s tool_names=%s "
+            "fallback_reason=%s",
+            settings.agent_llm_model or "none",
+            int((time.monotonic() - started) * 1000),
+            usage.get("prompt_tokens"), usage.get("completion_tokens"),
+            usage.get("total_tokens"), ",".join(tool_names) or "none",
+            fallback_reason)
 
 
 def answer(db, text: str, lang: str, history: list[dict] | None = None) -> str | None:

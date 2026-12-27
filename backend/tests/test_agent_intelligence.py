@@ -35,7 +35,8 @@ def test_retrieval_scores_dedupes_and_ranks_exact_phrase():
 def test_read_only_tools_validate_and_execute_on_snapshot():
     from app.services.agent_tools import TOOL_DEFINITIONS, execute_tool
     names = {t["function"]["name"] for t in TOOL_DEFINITIONS}
-    assert names == {"search_knowledge", "list_projects", "list_skills"}
+    assert names == {"search_knowledge", "list_projects", "list_skills",
+                     "update_lead_draft", "request_handoff"}
     snapshot = [
         {"source": "cms:project:rag-demo", "title": "Arabic RAG", "text": "Docs", "keywords": ["rag"]},
         {"source": "cms:skill:1", "title": "FastAPI", "text": "Backend", "keywords": ["fastapi"]},
@@ -79,7 +80,7 @@ def test_eval_dataset_and_runner_report_metrics():
     from app.services.agent_eval import load_eval_cases, run_eval
     _seed()
     cases = load_eval_cases()
-    assert len(cases) >= 8
+    assert len(cases) >= 40
     db = SessionLocal()
     try:
         report = run_eval(db)
