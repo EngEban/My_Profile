@@ -1,14 +1,26 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { MessageCircle, Mic, Send, Square, Volume2, X } from 'lucide-react'
-import { api } from '../api/client'
+import { api, ApiError } from '../api/client'
 import '../styles/agent.css'
 
-type Msg = { role: 'visitor' | 'agent' | 'owner'; content: string }
+type Msg = { id?: number; role: 'visitor' | 'agent' | 'owner'; content: string }
 type SpeechRecognitionLike = {
   lang: string; interimResults: boolean; continuous: boolean
   onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null
   onend: (() => void) | null; onerror: (() => void) | null
   start: () => void; stop: () => void
+}
+
+const STORAGE_KEY = 'profile-agent-session'
+
+const mergeMessages = (current: Msg[], incoming: Msg[]): Msg[] => {
+  const byId = new Map<number, Msg>()
+  const anonymous: Msg[] = []
+  for (const m of [...current, ...incoming]) {
+    if (m.id) byId.set(m.id, m)
+    else if (!anonymous.some(a => a.role === m.role && a.content === m.content)) anonymous.push(m)
+  }
+  return [...byId.values()].sort((a, b) => (a.id || 0) - (b.id || 0)).concat(anonymous)
 }
 
 export default function AgentChat({ language }: { language: 'ar' | 'en' }) {
@@ -23,21 +35,102 @@ export default function AgentChat({ language }: { language: 'ar' | 'en' }) {
   const [error, setError] = useState('')
   const recognition = useRef<SpeechRecognitionLike | null>(null)
   const logRef = useRef<HTMLDivElement>(null)
+  const tokenRef = useRef('')
+  const lastIdRef = useRef(0)
+  const idleRef = useRef(0)
 
   useEffect(() => { logRef.current?.scrollTo({ top: logRef.current.scrollHeight }) }, [messages, open])
 
-  const ensureSession = async () => {
-    if (token) return token
+  const remember = useCallback((value: string) => {
+    tokenRef.current = value
+    setToken(value)
+    try {
+      if (value) sessionStorage.setItem(STORAGE_KEY, value)
+      else sessionStorage.removeItem(STORAGE_KEY)
+    } catch { /* storage unavailable */ }
+  }, [])
+
+  const startSession = useCallback(async () => {
     const { data } = await api.post('/public/agent/session', { language })
-    setToken(data.session_token)
-    setMessages([{ role: 'agent', content: data.greeting }])
+    remember(data.session_token)
+    lastIdRef.current = data.greeting_message_id || 0
+    setMessages([{ id: data.greeting_message_id, role: 'agent', content: data.greeting }])
     setSuggestions(data.suggestions || [])
     return data.session_token as string
-  }
+  }, [language, remember])
+
+  const poll = useCallback(async (sessionToken: string, afterId: number) => {
+    const { data } = await api.get('/public/agent/messages', {
+      params: { after_id: afterId },
+      headers: { 'X-Agent-Session': sessionToken },
+    })
+    const items = (data.items || []) as Msg[]
+    if (items.length) {
+      lastIdRef.current = Math.max(lastIdRef.current, ...items.map(m => m.id || 0))
+      setMessages(m => mergeMessages(m, items))
+    }
+    return data as { mode: string; items: Msg[] }
+  }, [])
+
+  const ensureSession = useCallback(async () => {
+    if (tokenRef.current) return tokenRef.current
+    let stored = ''
+    try { stored = sessionStorage.getItem(STORAGE_KEY) || '' } catch { stored = '' }
+    if (stored) {
+      try {
+        const data = await poll(stored, 0)
+        if (data.mode === 'closed') throw new ApiError('closed', 404)
+        remember(stored)
+        return stored
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 404) {
+          remember('')
+          lastIdRef.current = 0
+          setMessages([])
+        } else throw e
+      }
+    }
+    return startSession()
+  }, [poll, remember, startSession])
+
+  // Poll for owner replies while the panel is open: ~4s, backing off when
+  // idle, paused while the tab is hidden.
+  useEffect(() => {
+    if (!open || !token) return
+    let cancelled = false
+    let timer: ReturnType<typeof setTimeout>
+    const tick = async () => {
+      if (cancelled) return
+      if (document.visibilityState === 'hidden') {
+        timer = setTimeout(tick, 4000)
+        return
+      }
+      try {
+        const data = await poll(token, lastIdRef.current)
+        idleRef.current = data.items.length ? 0 : Math.min(idleRef.current + 1, 7)
+        if (data.mode === 'closed') {
+          remember('')
+          lastIdRef.current = 0
+          return
+        }
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 404) {
+          remember('')
+          lastIdRef.current = 0
+          try { await startSession() } catch { /* surfaced on next send */ }
+          return
+        }
+        idleRef.current = Math.min(idleRef.current + 1, 7)
+      }
+      if (!cancelled) timer = setTimeout(tick, 4000 + idleRef.current * 4000)
+    }
+    timer = setTimeout(tick, 4000)
+    return () => { cancelled = true; clearTimeout(timer) }
+  }, [open, token, poll, remember, startSession])
 
   const toggle = async () => {
     setOpen(!open)
-    if (!open && !token) {
+    if (!open && !tokenRef.current) {
       try { await ensureSession() } catch { setError(ar ? 'تعذر بدء المحادثة.' : 'Could not start the chat.') }
     }
   }
@@ -57,10 +150,27 @@ export default function AgentChat({ language }: { language: 'ar' | 'en' }) {
     if (!content || busy) return
     setBusy(true); setError(''); setInput('')
     setMessages(m => [...m, { role: 'visitor', content }])
+    const attempt = async (sessionToken: string) =>
+      (await api.post('/public/agent/message', { session_token: sessionToken, content, channel })).data
     try {
-      const sessionToken = await ensureSession()
-      const { data } = await api.post('/public/agent/message', { session_token: sessionToken, content, channel })
-      setMessages(m => [...m, { role: 'agent', content: data.reply }])
+      let data
+      try {
+        data = await attempt(await ensureSession())
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 404) {
+          // Session expired or was closed: start fresh and resend once.
+          remember('')
+          lastIdRef.current = 0
+          data = await attempt(await startSession())
+        } else throw e
+      }
+      lastIdRef.current = Math.max(lastIdRef.current, data.visitor_message_id || 0, data.reply_message_id || 0)
+      setMessages(m => mergeMessages(
+        m.filter(x => x.id || x.content !== content || x.role !== 'visitor'),
+        [{ id: data.visitor_message_id, role: 'visitor', content },
+         ...(data.reply ? [{ id: data.reply_message_id, role: 'agent' as const, content: data.reply }] : [])],
+      ))
+      idleRef.current = 0
     } catch {
       setError(ar ? 'تعذر الإرسال، حاول مرة أخرى أو استخدم نموذج التواصل.' : 'Could not send; retry or use the contact form.')
     } finally { setBusy(false) }
@@ -90,7 +200,7 @@ export default function AgentChat({ language }: { language: 'ar' | 'en' }) {
         ? 'وكيل ذكاء اصطناعي، مش إيبان نفسه. تُحفظ المحادثة ويُرسل تنبيه لإيبان عند بدء الكلام، والمهندس الحقيقي سيتواصل معك في أقرب وقت. الصوت لا يُحفظ.'
         : "An AI agent, not Eban himself. The conversation is saved and Eban is notified when you start talking; the real engineer will contact you as soon as possible. Audio is not saved."}</p>
       <div className="agent-log" ref={logRef} aria-live="polite">
-        {messages.map((m, i) => <div key={i} className={`agent-msg ${m.role}`}>
+        {messages.map((m, i) => <div key={m.id ?? `local-${i}`} className={`agent-msg ${m.role}`}>
           <span>{m.content}</span>
           {m.role !== 'visitor' && <button type="button" className="agent-speak" onClick={() => speak(m.content)}
             aria-label={ar ? 'تشغيل صوتي' : 'Play voice'}><Volume2 size={13} /></button>}

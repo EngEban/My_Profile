@@ -1,9 +1,9 @@
 import hashlib
 import hmac
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -43,11 +43,23 @@ def _hash(value: str) -> str:
     return hmac.new(settings.secret_key.encode(), value.encode(), hashlib.sha256).hexdigest()
 
 
-def _session(db: Session, token: str) -> AgentSession:
+def _session(db: Session, token: str, *, allow_closed: bool = False) -> AgentSession:
     row = db.query(AgentSession).filter(AgentSession.token_hash == _hash(token)).first()
-    if not row or row.mode == "closed":
+    if not row or (row.mode == "closed" and not allow_closed):
         raise HTTPException(status_code=404, detail="Session not found")
     return row
+
+
+def _message_dict(row: AgentMessage) -> dict:
+    return {"id": row.id, "role": row.role, "content": row.content, "channel": row.channel,
+            "created_at": row.created_at.isoformat() if row.created_at else None}
+
+
+def _admin_session(db: Session, session_id: int) -> AgentSession:
+    session = db.get(AgentSession, session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    return session
 
 
 def _add(db, session, role, content, channel="text"):
@@ -71,9 +83,12 @@ def start_session(payload: SessionInput, request: Request, db: Session = Depends
     db.add(session)
     db.flush()
     greeting = svc.DISCLAIMER[lang]
-    _add(db, session, "agent", greeting)
+    greeting_msg = _add(db, session, "agent", greeting)
+    db.flush()
+    greeting_id = greeting_msg.id
     db.commit()
     return {"session_token": token, "language": lang, "greeting": greeting,
+            "greeting_message_id": greeting_id,
             "suggestions": (["شو خدماتك؟", "اعرض مشاريع الذكاء الاصطناعي", "بدي أطلب مشروع"]
                             if lang == "ar" else
                             ["What are your services?", "Show AI projects", "I want to request a project"])}
@@ -91,11 +106,13 @@ def send_message(payload: MessageInput, db: Session = Depends(get_db)):
     text = payload.content.strip()
     lang = svc.detect_language(text, session.language)
     session.language = lang
-    _add(db, session, "visitor", text, "voice" if payload.channel == "voice" else "text")
+    visitor_msg = _add(db, session, "visitor", text, "voice" if payload.channel == "voice" else "text")
+    db.flush()
     # The agent is authorized to store the conversation and notify the owner
     # as soon as a client starts talking, not only on serious intent.
     if count == 0 and session.notified_at is None:
         session.notified_at = datetime.now(timezone.utc)
+        session.last_owner_notified_at = session.notified_at
         notify_owner("A visitor started talking to your profile agent",
                      f"Language: {lang}\nFirst message: {text[:500]}\n"
                      "The conversation is stored; open the admin dashboard to take over, "
@@ -106,8 +123,21 @@ def send_message(payload: MessageInput, db: Session = Depends(get_db)):
     lead_created = False
 
     if session.mode == "owner":
-        reply = ("وصلت رسالتك لإيبان مباشرة، وهو بيرد عليك هنا." if lang == "ar"
-                 else "Your message reached Eban directly; he will reply here.")
+        now = datetime.now(timezone.utc)
+        last = session.last_owner_notified_at
+        if last is not None and last.tzinfo is None:
+            last = last.replace(tzinfo=timezone.utc)
+        if last is None or now - last >= timedelta(minutes=10):
+            session.last_owner_notified_at = now
+            notify_owner("New visitor message in your profile agent chat",
+                         f"Session #{session.id} ({lang}): {text[:500]}\n"
+                         "Open the admin dashboard to reply.")
+        if not session.owner_ack_sent:
+            session.owner_ack_sent = True
+            reply = ("وصلت رسالتك لإيبان مباشرة، وهو بيرد عليك هنا." if lang == "ar"
+                     else "Your message reached Eban directly; he will reply here.")
+        else:
+            reply = None
     elif svc.is_forbidden(text):
         reply = svc.forbidden_reply(lang)
     elif state.get("awaiting_confirmation"):
@@ -143,6 +173,7 @@ def send_message(payload: MessageInput, db: Session = Depends(get_db)):
     elif svc.asks_commitment(text) or svc.wants_intake(text):
         if session.notified_at is None:
             session.notified_at = datetime.now(timezone.utc)
+            session.last_owner_notified_at = session.notified_at
             notify_owner("A serious visitor started talking to your profile agent",
                          f"Language: {lang}\nFirst message: {text[:500]}\n"
                          "Open the admin dashboard to take over, or the agent will record and classify the request.")
@@ -163,19 +194,27 @@ def send_message(payload: MessageInput, db: Session = Depends(get_db)):
             reply += svc.FOCUS_STEER[lang]
 
     session.state = state
-    _add(db, session, "agent", reply)
+    reply_msg = _add(db, session, "agent", reply) if reply else None
+    db.flush()
+    result = {"reply": reply, "language": lang, "lead_created": lead_created, "mode": session.mode,
+              "visitor_message_id": visitor_msg.id,
+              "reply_message_id": reply_msg.id if reply_msg else None}
     db.commit()
-    return {"reply": reply, "language": lang, "lead_created": lead_created, "mode": session.mode}
+    return result
 
 
 @public_router.get("/messages")
-def poll_messages(session_token: str, after_id: int = 0, db: Session = Depends(get_db)):
-    session = _session(db, session_token)
+def poll_messages(after_id: int = 0, limit: int = Query(default=100, ge=1, le=200),
+                  x_agent_session: str = Header(default="", alias="X-Agent-Session"),
+                  db: Session = Depends(get_db)):
+    if not x_agent_session:
+        raise HTTPException(status_code=401, detail="Missing agent session header")
+    session = _session(db, x_agent_session, allow_closed=True)
     rows = (db.query(AgentMessage).filter(AgentMessage.session_id == session.id,
                                           AgentMessage.id > after_id)
-            .order_by(AgentMessage.id.asc()).limit(100).all())
-    return {"mode": session.mode,
-            "items": [{"id": r.id, "role": r.role, "content": r.content, "channel": r.channel} for r in rows]}
+            .order_by(AgentMessage.id.asc()).limit(limit).all())
+    return {"mode": session.mode, "language": session.language,
+            "items": [_message_dict(r) for r in rows]}
 
 
 def _lead_dict(lead: AgentLead) -> dict:
@@ -209,28 +248,102 @@ def update_lead(lead_id: int, payload: LeadStatusInput, db: Session = Depends(ge
 
 @admin_router.get("/sessions")
 def list_sessions(db: Session = Depends(get_db)):
-    rows = db.query(AgentSession).order_by(AgentSession.created_at.desc()).limit(100).all()
-    return {"items": [{"id": r.id, "language": r.language, "mode": r.mode,
-                       "created_at": r.created_at.isoformat() if r.created_at else None} for r in rows]}
+    rows = db.query(AgentSession).order_by(AgentSession.updated_at.desc()).limit(100).all()
+    items = []
+    for r in rows:
+        last = (db.query(AgentMessage).filter(AgentMessage.session_id == r.id)
+                .order_by(AgentMessage.id.desc()).first())
+        unread = (db.query(AgentMessage)
+                  .filter(AgentMessage.session_id == r.id, AgentMessage.role == "visitor",
+                          AgentMessage.id > (r.owner_last_read_message_id or 0)).count())
+        items.append({"id": r.id, "language": r.language, "mode": r.mode,
+                      "created_at": r.created_at.isoformat() if r.created_at else None,
+                      "updated_at": r.updated_at.isoformat() if r.updated_at else None,
+                      "unread_count": unread,
+                      "last_message": _message_dict(last) if last else None})
+    return {"items": items}
+
+
+@admin_router.get("/sessions/{session_id}/messages")
+def session_messages(session_id: int, after_id: int = 0,
+                     limit: int = Query(default=100, ge=1, le=200),
+                     db: Session = Depends(get_db)):
+    session = _admin_session(db, session_id)
+    total = db.query(AgentMessage).filter(AgentMessage.session_id == session.id).count()
+    rows = (db.query(AgentMessage).filter(AgentMessage.session_id == session.id,
+                                          AgentMessage.id > after_id)
+            .order_by(AgentMessage.id.asc()).limit(limit + 1).all())
+    has_more = len(rows) > limit
+    rows = rows[:limit]
+    if rows:
+        session.owner_last_read_message_id = max(session.owner_last_read_message_id or 0, rows[-1].id)
+        db.commit()
+    return {"session": {"id": session.id, "language": session.language, "mode": session.mode},
+            "items": [_message_dict(r) for r in rows], "total": total,
+            "has_more": has_more,
+            "next_after_id": rows[-1].id if rows else after_id}
 
 
 @admin_router.post("/sessions/{session_id}/takeover")
 def takeover(session_id: int, db: Session = Depends(get_db)):
-    session = db.get(AgentSession, session_id)
-    if not session:
-        raise HTTPException(status_code=404, detail="Session not found")
+    session = _admin_session(db, session_id)
+    if session.mode == "closed":
+        raise HTTPException(status_code=409, detail="Session is closed")
     session.mode = "owner"
-    _add(db, session, "owner", "انضم إيبان للمحادثة." if session.language == "ar" else "Eban joined the conversation.")
+    session.owner_ack_sent = False
+    msg = _add(db, session, "owner",
+               "انضم إيبان للمحادثة." if session.language == "ar" else "Eban joined the conversation.")
+    db.flush()
+    result = {"id": session.id, "mode": session.mode, "message_id": msg.id}
     db.commit()
-    return {"id": session.id, "mode": session.mode}
+    return result
 
 
 @admin_router.post("/sessions/{session_id}/reply")
 def owner_reply(session_id: int, payload: OwnerReplyInput, db: Session = Depends(get_db)):
-    session = db.get(AgentSession, session_id)
-    if not session:
-        raise HTTPException(status_code=404, detail="Session not found")
+    session = _admin_session(db, session_id)
+    if session.mode == "closed":
+        raise HTTPException(status_code=409, detail="Session is closed")
+    if session.mode != "owner":
+        session.owner_ack_sent = False
     session.mode = "owner"
-    _add(db, session, "owner", payload.content.strip())
+    msg = _add(db, session, "owner", payload.content.strip())
+    db.flush()
+    result = {"id": session.id, "mode": session.mode, "message_id": msg.id}
     db.commit()
-    return {"id": session.id, "mode": session.mode}
+    return result
+
+
+@admin_router.post("/sessions/{session_id}/release")
+def release(session_id: int, db: Session = Depends(get_db)):
+    session = _admin_session(db, session_id)
+    if session.mode == "closed":
+        raise HTTPException(status_code=409, detail="Session is closed")
+    session.mode = "agent"
+    session.owner_ack_sent = False
+    msg = _add(db, session, "agent",
+               "رجع المساعد الذكي يكمل معك، وإيبان بيقدر ينضم بأي وقت."
+               if session.language == "ar" else
+               "The AI assistant is back with you; Eban can rejoin at any time.")
+    db.flush()
+    result = {"id": session.id, "mode": session.mode, "message_id": msg.id}
+    db.commit()
+    return result
+
+
+@admin_router.post("/sessions/{session_id}/close")
+def close(session_id: int, db: Session = Depends(get_db)):
+    session = _admin_session(db, session_id)
+    if session.mode != "closed":
+        session.mode = "closed"
+        msg = _add(db, session, "owner",
+                   "أُغلقت هاي المحادثة. شكراً لتواصلك، بتقدر تبدأ محادثة جديدة بأي وقت."
+                   if session.language == "ar" else
+                   "This conversation is closed. Thanks for reaching out; you can start a new one any time.")
+        db.flush()
+        message_id = msg.id
+    else:
+        message_id = None
+    result = {"id": session.id, "mode": session.mode, "message_id": message_id}
+    db.commit()
+    return result

@@ -310,6 +310,9 @@ class AgentSession(TimestampMixin, Base):
     mode: Mapped[str] = mapped_column(String(20), default="agent", index=True, nullable=False)  # agent|owner|closed
     state: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_owner_notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    owner_last_read_message_id: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    owner_ack_sent: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     ip_hash: Mapped[str] = mapped_column(String(64), default="", nullable=False)
 
 
