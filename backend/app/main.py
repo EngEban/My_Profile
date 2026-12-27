@@ -25,6 +25,11 @@ logger = logging.getLogger("portfolio.api")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    if settings.environment == "production" and not settings.agent_forbidden_topic_list:
+        # Never log the topics themselves; only that none are configured.
+        logger.warning(
+            "AGENT_FORBIDDEN_TOPICS is empty in production; "
+            "no confidential topics are blocked for the profile agent.")
     # Schema changes are managed only by Alembic migrations, never at application startup.
     # Optional bootstrap credentials are only used when explicitly supplied in the environment.
     if settings.admin_email and settings.admin_password:
