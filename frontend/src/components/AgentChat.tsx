@@ -29,6 +29,7 @@ export default function AgentChat({ language }: { language: 'ar' | 'en' }) {
   const [token, setToken] = useState('')
   const [messages, setMessages] = useState<Msg[]>([])
   const [suggestions, setSuggestions] = useState<string[]>([])
+  const [llmEnabled, setLlmEnabled] = useState(false)
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
   const [listening, setListening] = useState(false)
@@ -56,6 +57,7 @@ export default function AgentChat({ language }: { language: 'ar' | 'en' }) {
     lastIdRef.current = data.greeting_message_id || 0
     setMessages([{ id: data.greeting_message_id, role: 'agent', content: data.greeting }])
     setSuggestions(data.suggestions || [])
+    setLlmEnabled(Boolean(data.llm_enabled))
     return data.session_token as string
   }, [language, remember])
 
@@ -198,7 +200,10 @@ export default function AgentChat({ language }: { language: 'ar' | 'en' }) {
       </header>
       <p className="agent-privacy">{ar
         ? 'وكيل ذكاء اصطناعي، مش إيبان نفسه. تُحفظ المحادثة ويُرسل تنبيه لإيبان عند بدء الكلام، والمهندس الحقيقي سيتواصل معك في أقرب وقت. الصوت لا يُحفظ.'
-        : "An AI agent, not Eban himself. The conversation is saved and Eban is notified when you start talking; the real engineer will contact you as soon as possible. Audio is not saved."}</p>
+        : "An AI agent, not Eban himself. The conversation is saved and Eban is notified when you start talking; the real engineer will contact you as soon as possible. Audio is not saved."}
+        {llmEnabled && (ar
+          ? ' عند تفعيل نموذج اللغة، تُعالج رسائلك بواسطة مزوّد خارجي.'
+          : ' With the language model enabled, your messages are processed by a third-party provider.')}</p>
       <div className="agent-log" ref={logRef} aria-live="polite">
         {messages.map((m, i) => <div key={m.id ?? `local-${i}`} className={`agent-msg ${m.role}`}>
           <span>{m.content}</span>

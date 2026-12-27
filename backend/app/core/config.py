@@ -42,6 +42,8 @@ class Settings(BaseSettings):
     agent_retention_days: int = 365
     agent_knowledge_path: str = "agent_knowledge/persona.json"
     agent_retrieval_limit: int = 6
+    # Comma-separated confidential topics, supplied only via environment.
+    agent_forbidden_topics: str = ""
     # Optional OpenAI-compatible LLM. Off by default; enabling it is an
     # operator decision with their own key, model, and spending cap.
     agent_llm_enabled: bool = False
@@ -146,6 +148,10 @@ class Settings(BaseSettings):
         elif self.secret_key != DEFAULT_SECRET and len(self.secret_key) < 32:
             raise ValueError("SECRET_KEY must be at least 32 characters")
         return self
+
+    @property
+    def agent_forbidden_topic_list(self) -> list[str]:
+        return [t.strip().casefold() for t in self.agent_forbidden_topics.split(",") if t.strip()]
 
     @property
     def cors_origin_list(self) -> list[str]:

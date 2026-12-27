@@ -192,20 +192,42 @@ def example_messages(lang: str) -> list[dict]:
     return messages[-8:]
 
 
-def sanitize_reply(reply: str, lang: str) -> str | None:
+def _western_digits(text: str) -> str:
+    return text.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹٪", "01234567890123456789%"))
+
+
+def sanitize_reply(reply: str, lang: str, approved_texts=()) -> str | None:
     text = (reply or "").strip()
     if not text or guard.is_forbidden(text):
         return None
+    # Timelines quoted verbatim from published/approved content are allowed:
+    # remove those exact quotations before checking for commitments.
+    checked = text
+    for approved in approved_texts or ():
+        if approved and approved.strip() in checked:
+            checked = checked.replace(approved.strip(), " ")
+    checked = _western_digits(checked)
+    num = r"\d[\d,]*(?:\.\d+)?"
     commitment_claims = (
-        r"\b(i|we)\s+(accept|can deliver|will deliver|guarantee)\b",
-        r"\b(price|cost)\s+(is|will be)\s*\$?\d",
-        r"(أقبل المشروع|سأسلّم|سأسلم|أضمن|السعر هو|التكلفة هي)\b",
+        r"\b(i|we|eban|he)\s+(accept|accepts|can deliver|will deliver|guarantee|guarantees)\b",
+        r"\b(price|cost|fee|quote)\b[^.\n]{0,30}\b" + num,
+        r"[$€£]\s*" + num,
+        num + r"\s*(usd|dollars?|euros?|shekels?|ils|دولار|يورو|شيكل|ريال|جنيه)\b",
+        r"\b(discount|off)\b[^.\n]{0,20}" + num + r"\s*%",
+        num + r"\s*%\s*(discount|off|خصم)",
+        r"خصم[^.\n]{0,20}" + num,
+        r"\b(ready|deliver|delivery|finish|complete|done)\b[^.\n]{0,30}\b(in|within|by)\s+(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s+(days?|weeks?|months?)\b",
+        r"\b(delivery|deadline)\b[^.\n]{0,30}\b\d{4}-\d{2}-\d{2}\b",
+        r"(السعر|التكلفة|الثمن)[^.\n]{0,20}" + num,
+        r"(بخلص|بيخلص|ينتهي|التسليم|يسلم|يسلّم|أسلّم|أسلم|سأسلم|سأسلّم)[^.\n]{0,30}(خلال|في|بعد)\s*(\d+|يوم|يومين|أسبوع|اسبوع|أسبوعين|شهر|شهرين|أيام|ايام|أسابيع)",
+        r"(يقبل|تقبل|أقبل|نقبل)\s+(المشروع|الطلب|العمل)",
+        r"(أضمن|نضمن|يضمن|ضمان)\b",
+        r"\bguarantee[ds]?\b",
         r"(أنا إيبان|انا ايبان|i am eban|i'm eban)\b",
     )
-    if any(re.search(pattern, text, re.IGNORECASE) for pattern in commitment_claims):
+    if any(re.search(pattern, checked, re.IGNORECASE) for pattern in commitment_claims):
         return guard.commitment_reply(lang)
     return text[:3000]
-
 
 def _provider_reply(messages: list[dict]) -> str | None:
     if not settings.agent_llm_enabled:
@@ -244,7 +266,8 @@ def answer(db, text: str, lang: str, history: list[dict] | None = None) -> str |
             if content and not guard.is_forbidden(content):
                 messages.append({"role": role, "content": content})
         messages.append({"role": "user", "content": text[:2000]})
-        reply = sanitize_reply(_provider_reply(messages) or "", lang)
+        reply = sanitize_reply(_provider_reply(messages) or "", lang,
+                               approved_texts=[c["text"] for c in chunks])
         if reply:
             return reply
     if not chunks:
