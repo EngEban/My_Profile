@@ -112,7 +112,16 @@ app.mount("/uploads", StaticFiles(directory=str(settings.upload_path)), name="up
 @app.get("/robots.txt", include_in_schema=False)
 def robots_txt():
     sitemap_url = f"{settings.public_site_url.rstrip('/')}/sitemap.xml"
-    return PlainTextResponse(f"User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api/\nSitemap: {sitemap_url}\n")
+    return PlainTextResponse(
+        "User-agent: *\n"
+        "Allow: /\n"
+        "Allow: /api/v1/public/\n"
+        "Disallow: /admin\n"
+        "Disallow: /api/v1/admin/\n"
+        "Disallow: /api/v1/auth/\n"
+        "Disallow: /api/\n"
+        f"Sitemap: {sitemap_url}\n"
+    )
 
 
 @app.get("/sitemap.xml", include_in_schema=False)
