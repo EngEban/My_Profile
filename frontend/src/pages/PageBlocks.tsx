@@ -2,6 +2,7 @@ import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import rehypeHighlight from 'rehype-highlight'
 import { ArrowUpRight } from 'lucide-react'
+import { safeHref } from '../api/client'
 import type { Language } from '../site/SiteContext'
 
 export type CustomPageBlock = {
@@ -58,7 +59,7 @@ export function PageBlocks({ blocks, language }: { blocks: CustomPageBlock[]; la
         const label = textFor(block, 'label', language)
         if (!block.url || !label) return null
         const external = /^https?:\/\//i.test(block.url)
-        return <div className="custom-block-button" key={key}><a className="button button-primary" href={block.url} target={external ? '_blank' : undefined} rel={external ? 'noreferrer' : undefined}>{label}<ArrowUpRight size={16} /></a></div>
+        return <div className="custom-block-button" key={key}><a className="button button-primary" href={safeHref(block.url)} target={external ? '_blank' : undefined} rel={external ? 'noreferrer' : undefined}>{label}<ArrowUpRight size={16} /></a></div>
       }
       if (block.type === 'features') {
         const items = block.items || []

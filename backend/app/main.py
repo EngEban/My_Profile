@@ -11,10 +11,12 @@ from app.core.config import settings
 from app.db.session import engine, SessionLocal, get_db
 from app import models  # noqa: F401 - register model metadata
 from app.api import auth, admin, public, media
-from app.models import AdminUser, Project, ResearchItem, Article, CustomPage
+from app.models import AdminUser, Project, ResearchItem, Article, CustomPage, WebsiteSetting, ContactMessage, ActivityLog
 from sqlalchemy.orm import Session
 from app.core.security import hash_password
 from xml.sax.saxutils import escape
+from urllib.parse import quote
+from datetime import datetime, timedelta, timezone
 
 logger = logging.getLogger("portfolio.api")
 
@@ -26,27 +28,45 @@ async def lifespan(app: FastAPI):
     if settings.admin_email and settings.admin_password:
         db = SessionLocal()
         try:
-            existing = db.query(AdminUser).filter(AdminUser.email == settings.admin_email.lower()).first()
-            if not existing:
+            if db.query(AdminUser).count() == 0:
                 db.add(AdminUser(email=settings.admin_email.lower(), password_hash=hash_password(settings.admin_password)))
                 db.commit()
+                logger.warning("Bootstrap admin created from environment; remove ADMIN_EMAIL/ADMIN_PASSWORD now.")
         finally:
             db.close()
+    # Retention: prune old contact PII and activity logs (configurable days).
+    try:
+        db = SessionLocal()
+        try:
+            now = datetime.now(timezone.utc)
+            db.query(ContactMessage).filter(
+                ContactMessage.created_at < now - timedelta(days=settings.contact_retention_days)).delete(synchronize_session=False)
+            db.query(ActivityLog).filter(
+                ActivityLog.created_at < now - timedelta(days=settings.activity_retention_days)).delete(synchronize_session=False)
+            db.commit()
+        finally:
+            db.close()
+    except Exception:
+        logger.exception("Retention cleanup failed")
     yield
 
 
+_docs_enabled = settings.environment in {"development", "test"}
 app = FastAPI(
     title=settings.app_name,
     version="1.0.0",
     description="Backend API for a dynamic personal portfolio and content management system.",
     lifespan=lifespan,
+    docs_url="/docs" if _docs_enabled else None,
+    redoc_url="/redoc" if _docs_enabled else None,
+    openapi_url="/openapi.json" if _docs_enabled else None,
 )
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "Authorization"],
+    allow_headers=["Content-Type", "Authorization", "X-CSRF-Protection"],
 )
 
 @app.middleware("http")
@@ -66,6 +86,15 @@ async def security_headers_and_request_id(request: Request, call_next):
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    if settings.environment in {"staging", "production"}:
+        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    if request.url.path.startswith(f"{settings.api_v1_prefix}/public/") and request.method == "GET":
+        response.headers.setdefault("Cache-Control", "public, max-age=60, stale-while-revalidate=300")
+    if request.url.path.startswith("/uploads/") and request.url.path.lower().endswith(".pdf"):
+        response.headers["Content-Disposition"] = "attachment"
+        response.headers["Content-Security-Policy"] = "sandbox"
+    logger.info("request", extra={"request_id": request_id, "method": request.method,
+                "path": request.url.path, "status": response.status_code})
     return response
 
 app.include_router(auth.router, prefix=settings.api_v1_prefix)
@@ -85,8 +114,11 @@ def robots_txt():
 @app.get("/sitemap.xml", include_in_schema=False)
 def sitemap_xml(db: Session = Depends(get_db)):
     base_url = settings.public_site_url.rstrip("/")
+    general = db.query(WebsiteSetting).filter(WebsiteSetting.key == "general").first()
+    allow_arabic = not (general and isinstance(general.value, dict) and general.value.get("allow_arabic") is False)
+    languages = ("en", "ar") if allow_arabic else ("en",)
     entries: list[tuple[str, str, str, object | None, str | None]] = []
-    for language in ("en", "ar"):
+    for language in languages:
         for path, frequency, priority in (
             ("", "weekly", "1.0"), ("/about", "monthly", "0.7"),
             ("/projects", "weekly", "0.8"), ("/research", "weekly", "0.8"),
@@ -97,8 +129,8 @@ def sitemap_xml(db: Session = Depends(get_db)):
     for model, prefix in ((Project, "/projects/"), (ResearchItem, "/research/"), (Article, "/blog/"), (CustomPage, "/pages/")):
         rows = db.query(model.slug, model.updated_at).filter(model.status == "published").all()
         for slug, updated_at in rows:
-            shared_path = f"{prefix}{slug}"
-            for language in ("en", "ar"):
+            shared_path = f"{prefix}{quote(slug, safe='')}"
+            for language in languages:
                 entries.append((f"/{language}{shared_path}", "monthly", "0.6", updated_at, shared_path))
     grouped: dict[str, list[tuple[str, str, str, object | None, str | None]]] = {}
     for entry in entries:
@@ -109,7 +141,7 @@ def sitemap_xml(db: Session = Depends(get_db)):
         lastmod = f"<lastmod>{updated_at.date().isoformat()}</lastmod>" if updated_at else ""
         alternates = "".join(
             f'<xhtml:link rel="alternate" hreflang="{alt_lang}" href="{escape(base_url + "/" + alt_lang + (shared_path if shared_path != "/" else ""))}" />'
-            for alt_lang in ("en", "ar")
+            for alt_lang in languages
         )
         alternates += f'<xhtml:link rel="alternate" hreflang="x-default" href="{escape(base_url + "/en" + (shared_path if shared_path != "/" else ""))}" />'
         xml_items.append(
@@ -121,6 +153,25 @@ def sitemap_xml(db: Session = Depends(get_db)):
            'xmlns:xhtml="http://www.w3.org/1999/xhtml">' + "".join(xml_items) + "</urlset>")
     return Response(content=xml, media_type="application/xml")
 
+@app.get("/feed.xml", include_in_schema=False)
+def articles_feed(db: Session = Depends(get_db)):
+    base_url = settings.public_site_url.rstrip("/")
+    rows = db.query(Article).filter(Article.status == "published").order_by(Article.created_at.desc()).limit(50).all()
+    items = "".join(
+        "<item>"
+        f"<title>{escape(row.title or '')}</title>"
+        f"<link>{escape(base_url + '/en/blog/' + quote(row.slug, safe=''))}</link>"
+        f"<guid>{escape(base_url + '/en/blog/' + quote(row.slug, safe=''))}</guid>"
+        f"<description>{escape(row.excerpt or '')}</description>"
+        + (f"<pubDate>{row.created_at.strftime('%a, %d %b %Y %H:%M:%S GMT')}</pubDate>" if row.created_at else "")
+        + "</item>" for row in rows)
+    xml = ('<?xml version="1.0" encoding="UTF-8"?>'
+           '<rss version="2.0"><channel><title>Articles</title>'
+           f"<link>{escape(base_url)}</link><description>Technical writing</description>"
+           f"{items}</channel></rss>")
+    return Response(content=xml, media_type="application/rss+xml")
+
+
 @app.get("/health", tags=["System"])
 def health():
     required_tables = {"admin_users", "projects", "custom_pages", "rate_limit_hits"}
@@ -128,18 +179,14 @@ def health():
         with engine.connect() as connection:
             connection.exec_driver_sql("SELECT 1")
             existing_tables = set(inspect(connection).get_table_names())
-        missing_tables = sorted(required_tables - existing_tables)
-        if missing_tables:
-            return JSONResponse(
-                status_code=503,
-                content={"status": "not_ready", "database": "connected", "missing_tables": missing_tables},
-            )
-        return {"status": "ok", "database": "connected", "schema": "ready"}
+        if required_tables - existing_tables:
+            return JSONResponse(status_code=503, content={"status": "not_ready"})
+        return {"status": "ok", "schema": "ready"}
     except SQLAlchemyError:
         logger.exception("Database health check failed")
-        return JSONResponse(status_code=503, content={"status": "error", "database": "unavailable"})
+        return JSONResponse(status_code=503, content={"status": "error"})
 
 
 @app.get("/", tags=["System"])
 def root():
-    return {"name": settings.app_name, "docs": "/docs", "health": "/health"}
+    return {"name": settings.app_name, "health": "/health"}

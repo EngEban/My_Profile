@@ -4,7 +4,7 @@ import { Link, useParams } from 'react-router-dom'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import rehypeHighlight from 'rehype-highlight'
-import { api, ApiError, mediaUrl, type PublicItem } from '../../api/client'
+import { api, ApiError, mediaUrl, type PublicItem, safeHref } from '../../api/client'
 import { localized, useSite } from '../../site/SiteContext'
 import { useSeo } from '../../hooks/useSeo'
 
@@ -13,11 +13,11 @@ type DetailItem = PublicItem & {
   problem?: string; problem_ar?: string; solution?: string; solution_ar?: string
   contribution?: string; contribution_ar?: string; architecture?: string; architecture_ar?: string
   engineering_decisions?: string; engineering_decisions_ar?: string; challenges?: string; challenges_ar?: string
-  results?: string; results_ar?: string; features?: string[]; gallery_media?: Array<{ id: number; url: string; filename: string; alt_text?: string }>
+  results?: string; results_ar?: string; features?: string[]; gallery_media?: Array<{ id: number; url: string; filename: string; alt_text?: string; srcset?: string; width?: number; height?: number }>
   is_featured?: boolean; technologies?: string[]; tags?: string[]; references?: Array<{ label?: string; url?: string }>
   publication_date?: string; published_at?: string; completion_date?: string; reading_time?: number; author?: string
   methodology?: string; methodology_ar?: string; findings?: string; findings_ar?: string; pdf_media?: string; paper_url?: string; doi?: string
-  github_url?: string; live_url?: string; documentation_url?: string; social_image?: string; cover_media_alt?: string; seo_title?: string; seo_description?: string
+  github_url?: string; live_url?: string; documentation_url?: string; social_image?: string; cover_media_alt?: string; cover_media_srcset?: string; cover_media_width?: number; cover_media_height?: number; seo_title?: string; seo_description?: string
 }
 
 function ContentSection({ title, content }: { title: string; content: string }) {
@@ -33,7 +33,7 @@ export default function PublicDetail({ kind }: { kind: Kind }) {
   const [error, setError] = useState<ApiError | null>(null)
   const load = useCallback(async () => {
     setItem(null); setError(null)
-    try { const { data } = await api.get<DetailItem>(`/public/${kind}/${slug}`); setItem(data) }
+    try { const { data } = await api.get<DetailItem>(`/public/${kind}/${encodeURIComponent(slug)}`); setItem(data) }
     catch (err) { setError(err instanceof ApiError ? err : new ApiError(err instanceof Error ? err.message : 'Request failed')) }
   }, [kind, slug])
   useEffect(() => { void load() }, [load])
@@ -63,7 +63,7 @@ export default function PublicDetail({ kind }: { kind: Kind }) {
   return <article className={`public-page detail-page ${kind === 'articles' ? 'article-detail-page' : ''}`}>
     <div className="public-container detail-container"><Link to={pathFor(collectionPath)} className="back-link"><ArrowLeft size={15} /> {ar ? 'العودة إلى القائمة' : `Back to ${kind === 'articles' ? 'writing' : kind}`}</Link>
       <header className="detail-header"><div className="detail-eyebrow"><span>{item.category || kind}</span>{item.is_featured && <span>{ar ? 'مميز' : 'FEATURED'}</span>}</div><h1>{title}</h1><p>{localized(item, kind === 'research' ? 'abstract' : 'excerpt', language) || localized(item, 'abstract', language) || ''}</p><div className="detail-meta">{kind === 'articles' && <span><Clock3 size={14} /> {item.reading_time || 1} {ar ? 'دقيقة قراءة' : 'min read'}</span>}{(item.publication_date || item.published_at || item.completion_date) && <span><CalendarDays size={14} /> {item.publication_date || item.published_at || item.completion_date}</span>}{item.author && <span>{ar ? 'بقلم' : 'By'} {item.author}</span>}</div></header>
-      {item.cover_media && <div className="detail-cover"><img src={mediaUrl(item.cover_media)} alt={String(item.cover_media_alt || title)} /></div>}
+      {item.cover_media && <div className="detail-cover"><img src={mediaUrl(item.cover_media)} srcSet={item.cover_media_srcset || undefined} sizes="(max-width: 960px) 100vw, 960px" width={item.cover_media_width || undefined} height={item.cover_media_height || undefined} alt={String(item.cover_media_alt || title)} decoding="async" /></div>}
       <div className="detail-content-layout"><div className="detail-content markdown-body" id="printable-content">
         {kind === 'projects' && <><ContentSection title={ar ? 'نظرة عامة' : 'Overview'} content={description || ''} />{projectSections.map(([sectionTitle, content]) => <ContentSection key={sectionTitle} title={sectionTitle} content={content} />)}{item.features?.length ? <section className="case-study-section"><h2>{ar ? 'الميزات الرئيسية' : 'Key features'}</h2><ul>{item.features.map(feature => <li key={feature}>{feature}</li>)}</ul></section> : null}</>}
         {kind === 'articles' && <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]}>{description || ''}</ReactMarkdown>}
@@ -78,11 +78,11 @@ export default function PublicDetail({ kind }: { kind: Kind }) {
           </div>
         )}
         {item.technologies?.length ? <div className="detail-side-block"><span className="eyebrow">{ar ? 'التقنيات' : 'TECHNOLOGIES'}</span><div className="detail-tags">{item.technologies.map(tech => <span key={tech}>{tech}</span>)}</div></div> : null}{item.tags?.length ? <div className="detail-side-block"><span className="eyebrow">TAGS</span><div className="detail-tags">{item.tags.map(tag => <span key={tag}>{tag}</span>)}</div></div> : null}
-        {kind === 'projects' && <div className="detail-side-block detail-links">{item.github_url && <a href={item.github_url} target="_blank" rel="noreferrer">GitHub repository <ExternalLink size={14} /></a>}{item.live_url && <a href={item.live_url} target="_blank" rel="noreferrer">Live demo <ExternalLink size={14} /></a>}{item.documentation_url && <a href={item.documentation_url} target="_blank" rel="noreferrer">Documentation <ExternalLink size={14} /></a>}</div>}
-        {kind === 'research' && <div className="detail-side-block detail-links">{item.pdf_media && <a href={mediaUrl(item.pdf_media)} download><Download size={14} /> {ar ? 'تحميل البحث' : 'Download paper'}</a>}{item.paper_url && <a href={item.paper_url} target="_blank" rel="noreferrer">External paper <ExternalLink size={14} /></a>}{item.doi && <span>DOI: {item.doi}</span>}{Array.isArray(item.references) && item.references.length > 0 && <div className="reference-list"><strong>{ar ? 'المراجع' : 'References'}</strong>{(item.references as Array<{ label?: string; url?: string }>).map((ref, index) => <a key={`${ref.url}-${index}`} href={ref.url} target="_blank" rel="noreferrer">{ref.label || ref.url} <ArrowUpRight size={12} /></a>)}</div>}</div>}
+        {kind === 'projects' && <div className="detail-side-block detail-links">{item.github_url && <a href={safeHref(item.github_url)} target="_blank" rel="noreferrer">GitHub repository <ExternalLink size={14} /></a>}{item.live_url && <a href={safeHref(item.live_url)} target="_blank" rel="noreferrer">Live demo <ExternalLink size={14} /></a>}{item.documentation_url && <a href={safeHref(item.documentation_url)} target="_blank" rel="noreferrer">Documentation <ExternalLink size={14} /></a>}</div>}
+        {kind === 'research' && <div className="detail-side-block detail-links">{item.pdf_media && <a href={mediaUrl(item.pdf_media)} download><Download size={14} /> {ar ? 'تحميل البحث' : 'Download paper'}</a>}{item.paper_url && <a href={safeHref(item.paper_url)} target="_blank" rel="noreferrer">External paper <ExternalLink size={14} /></a>}{item.doi && <span>DOI: {item.doi}</span>}{Array.isArray(item.references) && item.references.length > 0 && <div className="reference-list"><strong>{ar ? 'المراجع' : 'References'}</strong>{(item.references as Array<{ label?: string; url?: string }>).map((ref, index) => <a key={`${ref.url}-${index}`} href={safeHref(ref.url)} target="_blank" rel="noreferrer">{ref.label || ref.url} <ArrowUpRight size={12} /></a>)}</div>}</div>}
         {kind === 'articles' && item.seo_description && <div className="detail-side-block"><span className="eyebrow">ABOUT THIS ARTICLE</span><p>{item.seo_description}</p></div>}
       </aside></div>
-      {gallery.length > 0 && <div className="detail-gallery"><span className="eyebrow">{ar ? 'معرض الصور' : 'PROJECT GALLERY'}</span><div>{gallery.map(asset => <a key={asset.id} href={mediaUrl(asset.url)} target="_blank" rel="noreferrer"><img src={mediaUrl(asset.url)} alt={asset.alt_text || asset.filename || title} loading="lazy" /></a>)}</div></div>}
+      {gallery.length > 0 && <div className="detail-gallery"><span className="eyebrow">{ar ? 'معرض الصور' : 'PROJECT GALLERY'}</span><div>{gallery.map(asset => <a key={asset.id} href={mediaUrl(asset.url)} target="_blank" rel="noreferrer"><img src={mediaUrl(asset.url)} srcSet={asset.srcset || undefined} sizes="(max-width: 720px) 100vw, 480px" width={asset.width || undefined} height={asset.height || undefined} alt={asset.alt_text || asset.filename || title} loading="lazy" decoding="async" /></a>)}</div></div>}
       {kind === 'projects' && <div className="case-study-footer"><Layers3 size={18} /><span>{ar ? 'تفاصيل المشروع مبنية على المعلومات التي أضافها صاحب الموقع.' : 'This case study reflects the project details provided by the portfolio owner.'}</span></div>}
     </div>
   </article>

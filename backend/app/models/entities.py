@@ -8,6 +8,10 @@ def utcnow():
     return datetime.now(timezone.utc)
 
 
+class SoftDeleteMixin:
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+
+
 class TimestampMixin:
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
@@ -21,6 +25,8 @@ class AdminUser(TimestampMixin, Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     token_version: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    mfa_secret_encrypted: Mapped[str | None] = mapped_column(String(500))
+    mfa_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
 
 class MediaAsset(TimestampMixin, Base):
@@ -32,6 +38,9 @@ class MediaAsset(TimestampMixin, Base):
     mime_type: Mapped[str] = mapped_column(String(120), nullable=False)
     size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
     alt_text: Mapped[str | None] = mapped_column(String(255))
+    width: Mapped[int | None] = mapped_column(Integer)
+    height: Mapped[int | None] = mapped_column(Integer)
+    variants: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
 
 
 class Profile(TimestampMixin, Base):
@@ -63,7 +72,7 @@ class Profile(TimestampMixin, Base):
     homepage_sections: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
 
 
-class Project(TimestampMixin, Base):
+class Project(TimestampMixin, SoftDeleteMixin, Base):
     __tablename__ = "projects"
     __table_args__ = (Index("ix_projects_status_featured", "status", "is_featured"),)
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -107,7 +116,7 @@ class Project(TimestampMixin, Base):
     seo_description: Mapped[str] = mapped_column(String(500), default="", nullable=False)
 
 
-class ResearchItem(TimestampMixin, Base):
+class ResearchItem(TimestampMixin, SoftDeleteMixin, Base):
     __tablename__ = "research_items"
     id: Mapped[int] = mapped_column(primary_key=True)
     slug: Mapped[str] = mapped_column(String(220), unique=True, index=True, nullable=False)
@@ -136,7 +145,7 @@ class ResearchItem(TimestampMixin, Base):
     seo_description: Mapped[str] = mapped_column(String(500), default="", nullable=False)
 
 
-class Article(TimestampMixin, Base):
+class Article(TimestampMixin, SoftDeleteMixin, Base):
     __tablename__ = "articles"
     __table_args__ = (Index("ix_articles_status_published", "status", "published_at"),)
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -160,7 +169,7 @@ class Article(TimestampMixin, Base):
     social_image_media_id: Mapped[int | None] = mapped_column(ForeignKey("media_assets.id", ondelete="SET NULL"))
 
 
-class Skill(TimestampMixin, Base):
+class Skill(TimestampMixin, SoftDeleteMixin, Base):
     __tablename__ = "skills"
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(120), nullable=False)
@@ -174,7 +183,7 @@ class Skill(TimestampMixin, Base):
     is_visible: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
 
-class Experience(TimestampMixin, Base):
+class Experience(TimestampMixin, SoftDeleteMixin, Base):
     __tablename__ = "experiences"
     id: Mapped[int] = mapped_column(primary_key=True)
     role: Mapped[str] = mapped_column(String(180), nullable=False)
@@ -192,7 +201,7 @@ class Experience(TimestampMixin, Base):
     is_visible: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
 
-class Education(TimestampMixin, Base):
+class Education(TimestampMixin, SoftDeleteMixin, Base):
     __tablename__ = "education"
     id: Mapped[int] = mapped_column(primary_key=True)
     institution: Mapped[str] = mapped_column(String(180), nullable=False)
@@ -209,7 +218,7 @@ class Education(TimestampMixin, Base):
     is_visible: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
 
-class Certification(TimestampMixin, Base):
+class Certification(TimestampMixin, SoftDeleteMixin, Base):
     __tablename__ = "certifications"
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
@@ -224,7 +233,7 @@ class Certification(TimestampMixin, Base):
     is_visible: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
 
-class ContactMessage(TimestampMixin, Base):
+class ContactMessage(TimestampMixin, SoftDeleteMixin, Base):
     __tablename__ = "contact_messages"
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(160), nullable=False)
@@ -242,7 +251,7 @@ class WebsiteSetting(TimestampMixin, Base):
     value: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
 
 
-class CustomPage(TimestampMixin, Base):
+class CustomPage(TimestampMixin, SoftDeleteMixin, Base):
     __tablename__ = "custom_pages"
     __table_args__ = (Index("ix_custom_pages_status_navigation", "status", "show_in_navigation", "navigation_order"),)
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -278,4 +287,16 @@ class ActivityLog(Base):
     entity_type: Mapped[str] = mapped_column(String(120), nullable=False)
     entity_id: Mapped[int | None] = mapped_column(Integer)
     description: Mapped[str] = mapped_column(String(500), default="", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class ContentRevision(Base):
+    """Immutable snapshot taken before an update/delete so content can be restored."""
+    __tablename__ = "content_revisions"
+    __table_args__ = (Index("ix_content_revisions_entity", "entity_type", "entity_id", "created_at"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    entity_type: Mapped[str] = mapped_column(String(80), nullable=False)
+    entity_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    action: Mapped[str] = mapped_column(String(40), nullable=False)
+    snapshot: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)

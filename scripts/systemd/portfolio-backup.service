@@ -1,0 +1,11 @@
+[Unit]
+Description=Portfolio CMS external backup
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+# Adjust paths/user and provide BACKUP_RCLONE_REMOTE (+ BACKUP_PASSPHRASE)
+# via an EnvironmentFile outside the repository, e.g. /etc/portfolio-backup.env
+EnvironmentFile=/etc/portfolio-backup.env
+WorkingDirectory=/opt/my-profile
+ExecStart=/bin/sh /opt/my-profile/scripts/backup-external.sh

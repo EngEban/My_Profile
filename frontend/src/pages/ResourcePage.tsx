@@ -21,13 +21,13 @@ export default function ResourcePage({ resource }: { resource: string }) {
   const [saving, setSaving] = useState(false)
   const [page, setPage] = useState(1)
   const pageSize = 20
-  const load = useCallback(async () => {
+  const load = useCallback(async (signal?: AbortSignal) => {
     setLoading(true); setError('')
     try { const params: Record<string, string | number> = { page, page_size: pageSize }; if (search) params.search = search; if (status && ['projects', 'research', 'articles'].includes(resource)) params.status = status; if (category) params.category = category
-      const { data } = await api.get<PageResult<ContentItem>>(`/admin/${endpoint}`, { params }); setItems(data.items || []); setTotal(data.total || 0)
-    } catch (err) { setError(err instanceof Error ? err.message : 'Unable to load content') } finally { setLoading(false) }
+      const { data } = await api.get<PageResult<ContentItem>>(`/admin/${endpoint}`, { params, signal }); setItems(data.items || []); setTotal(data.total || 0)
+    } catch (err) { if ((err as { code?: string })?.code !== 'ERR_CANCELED') setError(err instanceof Error ? err.message : 'Unable to load content') } finally { setLoading(false) }
   }, [endpoint, page, resource, search, status, category])
-  useEffect(() => { load() }, [load])
+  useEffect(() => { const controller = new AbortController(); const timer = setTimeout(() => void load(controller.signal), search ? 300 : 0); return () => { clearTimeout(timer); controller.abort() } }, [load, search])
   const openCreate = () => { setEditing(undefined); setEditorOpen(true) }
   const openEdit = (item: ContentItem) => { setEditing(item); setEditorOpen(true) }
   const save = async (payload: Record<string, unknown>) => {
@@ -50,7 +50,7 @@ export default function ResourcePage({ resource }: { resource: string }) {
   return <div className="page-stack">
     <div className="page-heading"><div><span className="eyebrow">CONTENT MANAGEMENT</span><h1>{config.title}</h1><p>{config.description}</p></div><button className="button button-primary" onClick={openCreate}><Plus size={17} /> Add {config.singular}</button></div>
     <section className="panel content-panel">
-      <div className="content-toolbar"><div className="search-field"><Search size={16} /><input value={search} onChange={e => { setSearch(e.target.value); setPage(1) }} placeholder={`Search ${config.title.toLowerCase()}…`} /></div><div className="toolbar-right">{config.fields.some(field => field.name === 'category') && <select value={category} onChange={e => { setCategory(e.target.value); setPage(1) }}><option value="">All categories</option>{categories.map(value => <option value={value} key={value}>{value}</option>)}</select>}{['projects', 'research', 'articles'].includes(resource) && <select value={status} onChange={e => { setStatus(e.target.value); setPage(1) }}><option value="">All statuses</option><option value="published">Published</option><option value="draft">Draft</option><option value="archived">Archived</option></select>}<span className="result-count">{total} {total === 1 ? 'entry' : 'entries'}</span></div></div>
+      <div className="content-toolbar"><div className="search-field"><Search size={16} /><input aria-label={`Search ${config.title}`} value={search} onChange={e => { setSearch(e.target.value); setPage(1) }} placeholder={`Search ${config.title.toLowerCase()}…`} /></div><div className="toolbar-right">{config.fields.some(field => field.name === 'category') && <select aria-label="Filter by category" value={category} onChange={e => { setCategory(e.target.value); setPage(1) }}><option value="">All categories</option>{categories.map(value => <option value={value} key={value}>{value}</option>)}</select>}{['projects', 'research', 'articles'].includes(resource) && <select aria-label="Filter by status" value={status} onChange={e => { setStatus(e.target.value); setPage(1) }}><option value="">All statuses</option><option value="published">Published</option><option value="draft">Draft</option><option value="archived">Archived</option></select>}<span className="result-count">{total} {total === 1 ? 'entry' : 'entries'}</span></div></div>
       {error && <div className="alert alert-error table-alert">{error}</div>}
       {loading ? <div className="table-loading"><span className="spinner" /> Loading content…</div> : items.length === 0 ? <div className="empty-state"><div className="empty-icon"><ArrowDownUp size={20} /></div><strong>No {config.title.toLowerCase()} found</strong><span>{search || status || category ? 'Try changing your filters.' : `Start by adding your first ${config.singular}.`}</span>{!search && !status && !category && <button className="button button-secondary" onClick={openCreate}><Plus size={15} /> Add {config.singular}</button>}</div> : <>
         <div className="table-scroll"><table className="data-table"><thead><tr>{config.columns.map(column => <th key={column.key}>{column.label}</th>)}<th className="actions-heading">Actions</th></tr></thead><tbody>{items.map(item => <tr key={item.id}>{config.columns.map(column => {
@@ -62,7 +62,7 @@ export default function ResourcePage({ resource }: { resource: string }) {
               : column.key === 'proficiency' && typeof value === 'number' ? `${value}%`
               : <span className={isPrimary ? 'table-primary-text' : ''}>{typeof value === 'string' || typeof value === 'number' ? value : '—'}</span>}
           </td>
-        })}<td><div className="row-actions"><button title="Edit" onClick={() => openEdit(item)}><Edit3 size={15} /></button><button title="Delete" className="danger-action" onClick={() => remove(item)}><Trash2 size={15} /></button></div></td></tr>)}</tbody></table></div>
+        })}<td><div className="row-actions"><button title="Edit" aria-label="Edit" onClick={() => openEdit(item)}><Edit3 size={15} /></button><button title="Delete" aria-label="Delete" className="danger-action" onClick={() => remove(item)}><Trash2 size={15} /></button></div></td></tr>)}</tbody></table></div>
         <div className="table-pagination"><span>Showing {(page - 1) * pageSize + 1}–{Math.min(page * pageSize, total)} of {total}</span><div><button disabled={page <= 1} onClick={() => setPage(p => p - 1)}>Previous</button><span>Page {page} of {pageCount}</span><button disabled={page >= pageCount} onClick={() => setPage(p => p + 1)}>Next</button></div></div>
       </>}
     </section>

@@ -1,4 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from urllib.parse import urlparse
 from sqlalchemy.orm import Session
 from sqlalchemy import func, desc, or_
 from app.db.session import get_db
@@ -23,12 +25,39 @@ def _list(db: Session, model, search, status, category, page, page_size):
     return {"items": serialize_many(rows, db), "total": total, "page": page, "page_size": page_size}
 
 
+def _validate_media_refs(db, payload) -> None:
+    data = payload.model_dump(exclude_unset=True)
+    image_ids, any_ids = set(), set()
+    for key, value in data.items():
+        if key in {"cover_media_id", "avatar_media_id", "social_image_media_id"} and value:
+            image_ids.add(int(value))
+        elif key in {"cv_media_id", "pdf_media_id"} and value:
+            any_ids.add(int(value))
+        elif key == "media_ids" and value:
+            image_ids.update(int(v) for v in value)
+    for ids, images_only in ((image_ids, True), (any_ids, False)):
+        if not ids:
+            continue
+        assets = db.query(MediaAsset).filter(MediaAsset.id.in_(ids)).all()
+        if {a.id for a in assets} != ids:
+            raise HTTPException(status_code=422, detail="One or more selected media files do not exist")
+        if images_only and any(not a.mime_type.startswith("image/") for a in assets):
+            raise HTTPException(status_code=422, detail="Cover, avatar, social and gallery media must be images")
+    related = data.get("related_project_ids") or []
+    if related:
+        found = {row[0] for row in db.query(Project.id).filter(Project.id.in_(related)).all()}
+        if found != set(related):
+            raise HTTPException(status_code=422, detail="One or more related projects do not exist")
+
+
 def _create(db, model, payload, name):
+    _validate_media_refs(db, payload)
     row = create_record(db, model, payload.model_dump(exclude_unset=True), name)
     return serialize(row, db)
 
 
 def _update(db, model, record_id, payload, name):
+    _validate_media_refs(db, payload)
     row = update_record(db, model, record_id, payload.model_dump(exclude_unset=True), name)
     return serialize(row, db)
 
@@ -70,15 +99,11 @@ def dashboard(db: Session = Depends(get_db)):
         for link in (profile.social_links or [])
     ))
     has_contact = bool(profile and (profile.email or profile.phone or has_social_contact))
-    published_for_seo = (
-        db.query(Project).filter(Project.status == "published").all()
-        + db.query(ResearchItem).filter(ResearchItem.status == "published").all()
-        + db.query(Article).filter(Article.status == "published").all()
-        + db.query(CustomPage).filter(CustomPage.status == "published").all()
-    )
-    seo_metadata_complete = bool(published_for_seo) and all(
-        bool((item.seo_title or "").strip() and (item.seo_description or "").strip())
-        for item in published_for_seo
+    seo_rows = []
+    for _model in (Project, ResearchItem, Article, CustomPage):
+        seo_rows += db.query(_model.seo_title, _model.seo_description).filter(_model.status == "published").all()
+    seo_metadata_complete = bool(seo_rows) and all(
+        bool((title or "").strip() and (desc or "").strip()) for title, desc in seo_rows
     )
     profile_checks = [
         {"key": "display_name", "label": "Add your name", "complete": bool(profile and (profile.display_name.strip() or profile.display_name_ar.strip()))},
@@ -124,6 +149,7 @@ def update_profile(payload: ProfileInput, db: Session = Depends(get_db), admin: 
         profile = Profile()
         db.add(profile)
         db.flush()
+    _validate_media_refs(db, payload)
     for key, value in payload.model_dump(exclude_unset=True).items():
         setattr(profile, key, value)
     log_activity(db, "updated", "profile", profile.id, f"Profile updated by {admin.email}")
@@ -134,10 +160,10 @@ def update_profile(payload: ProfileInput, db: Session = Depends(get_db), admin: 
 
 @router.get("/projects")
 def projects(search: str | None = Query(default=None, max_length=120), status: str | None = Query(default=None, pattern="^(draft|published|archived)$"), category: str | None = Query(default=None, max_length=120),
-             page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100), db: Session = Depends(get_db)):
+             page: int = Query(1, ge=1, le=1000), page_size: int = Query(20, ge=1, le=100), db: Session = Depends(get_db)):
     return _list(db, Project, search, status, category, page, page_size)
 
-@router.post("/projects")
+@router.post("/projects", status_code=201)
 def create_project(payload: ProjectInput, db: Session = Depends(get_db)):
     return _create(db, Project, payload, "project")
 
@@ -152,10 +178,10 @@ def remove_project(record_id: int, db: Session = Depends(get_db)):
 
 @router.get("/research")
 def research(search: str | None = Query(default=None, max_length=120), status: str | None = Query(default=None, pattern="^(draft|published|archived)$"), category: str | None = Query(default=None, max_length=120),
-            page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100), db: Session = Depends(get_db)):
+            page: int = Query(1, ge=1, le=1000), page_size: int = Query(20, ge=1, le=100), db: Session = Depends(get_db)):
     return _list(db, ResearchItem, search, status, category, page, page_size)
 
-@router.post("/research")
+@router.post("/research", status_code=201)
 def create_research(payload: ResearchInput, db: Session = Depends(get_db)):
     return _create(db, ResearchItem, payload, "research")
 
@@ -170,10 +196,10 @@ def remove_research(record_id: int, db: Session = Depends(get_db)):
 
 @router.get("/articles")
 def articles(search: str | None = Query(default=None, max_length=120), status: str | None = Query(default=None, pattern="^(draft|published|archived)$"), category: str | None = Query(default=None, max_length=120),
-            page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100), db: Session = Depends(get_db)):
+            page: int = Query(1, ge=1, le=1000), page_size: int = Query(20, ge=1, le=100), db: Session = Depends(get_db)):
     return _list(db, Article, search, status, category, page, page_size)
 
-@router.post("/articles")
+@router.post("/articles", status_code=201)
 def create_article(payload: ArticleInput, db: Session = Depends(get_db)):
     return _create(db, Article, payload, "article")
 
@@ -187,10 +213,10 @@ def remove_article(record_id: int, db: Session = Depends(get_db)):
 
 
 @router.get("/skills")
-def skills(search: str | None = Query(default=None, max_length=120), category: str | None = Query(default=None, max_length=120), page: int = Query(1, ge=1), page_size: int = Query(100, ge=1, le=200), db: Session = Depends(get_db)):
+def skills(search: str | None = Query(default=None, max_length=120), category: str | None = Query(default=None, max_length=120), page: int = Query(1, ge=1, le=1000), page_size: int = Query(100, ge=1, le=200), db: Session = Depends(get_db)):
     return _list(db, Skill, search, None, category, page, page_size)
 
-@router.post("/skills")
+@router.post("/skills", status_code=201)
 def create_skill(payload: SkillInput, db: Session = Depends(get_db)):
     return _create(db, Skill, payload, "skill")
 
@@ -204,10 +230,10 @@ def remove_skill(record_id: int, db: Session = Depends(get_db)):
 
 
 @router.get("/experiences")
-def experiences(search: str | None = Query(default=None, max_length=120), page: int = Query(1, ge=1), page_size: int = Query(100, ge=1, le=200), db: Session = Depends(get_db)):
+def experiences(search: str | None = Query(default=None, max_length=120), page: int = Query(1, ge=1, le=1000), page_size: int = Query(100, ge=1, le=200), db: Session = Depends(get_db)):
     return _list(db, Experience, search, None, None, page, page_size)
 
-@router.post("/experiences")
+@router.post("/experiences", status_code=201)
 def create_experience(payload: ExperienceInput, db: Session = Depends(get_db)):
     return _create(db, Experience, payload, "experience")
 
@@ -221,10 +247,10 @@ def remove_experience(record_id: int, db: Session = Depends(get_db)):
 
 
 @router.get("/education")
-def education(search: str | None = Query(default=None, max_length=120), page: int = Query(1, ge=1), page_size: int = Query(100, ge=1, le=200), db: Session = Depends(get_db)):
+def education(search: str | None = Query(default=None, max_length=120), page: int = Query(1, ge=1, le=1000), page_size: int = Query(100, ge=1, le=200), db: Session = Depends(get_db)):
     return _list(db, Education, search, None, None, page, page_size)
 
-@router.post("/education")
+@router.post("/education", status_code=201)
 def create_education(payload: EducationInput, db: Session = Depends(get_db)):
     return _create(db, Education, payload, "education")
 
@@ -238,10 +264,10 @@ def remove_education(record_id: int, db: Session = Depends(get_db)):
 
 
 @router.get("/certifications")
-def certifications(search: str | None = Query(default=None, max_length=120), page: int = Query(1, ge=1), page_size: int = Query(100, ge=1, le=200), db: Session = Depends(get_db)):
+def certifications(search: str | None = Query(default=None, max_length=120), page: int = Query(1, ge=1, le=1000), page_size: int = Query(100, ge=1, le=200), db: Session = Depends(get_db)):
     return _list(db, Certification, search, None, None, page, page_size)
 
-@router.post("/certifications")
+@router.post("/certifications", status_code=201)
 def create_certification(payload: CertificationInput, db: Session = Depends(get_db)):
     return _create(db, Certification, payload, "certification")
 
@@ -273,10 +299,10 @@ def _validate_custom_page_media(db: Session, payload: CustomPageInput) -> None:
 
 
 @router.get("/pages")
-def pages(search: str | None = Query(default=None, max_length=120), status: str | None = None, page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100), db: Session = Depends(get_db)):
+def pages(search: str | None = Query(default=None, max_length=120), status: str | None = None, page: int = Query(1, ge=1, le=1000), page_size: int = Query(20, ge=1, le=100), db: Session = Depends(get_db)):
     return _list(db, CustomPage, search, status, None, page, page_size)
 
-@router.post("/pages")
+@router.post("/pages", status_code=201)
 def create_page(payload: CustomPageInput, db: Session = Depends(get_db)):
     _validate_custom_page_media(db, payload)
     return _create(db, CustomPage, payload, "page")
@@ -292,7 +318,7 @@ def remove_page(record_id: int, db: Session = Depends(get_db)):
 
 
 @router.get("/messages")
-def messages(status: str | None = Query(default=None, pattern="^(unread|read|archived)$"), search: str | None = Query(default=None, max_length=120), page: int = Query(1, ge=1), page_size: int = Query(30, ge=1, le=100), db: Session = Depends(get_db)):
+def messages(status: str | None = Query(default=None, pattern="^(unread|read|archived)$"), search: str | None = Query(default=None, max_length=120), page: int = Query(1, ge=1, le=1000), page_size: int = Query(30, ge=1, le=100), db: Session = Depends(get_db)):
     return _list(db, ContactMessage, search, status, None, page, page_size)
 
 @router.patch("/messages/{record_id}")
@@ -312,7 +338,7 @@ def remove_message(record_id: int, db: Session = Depends(get_db)):
 
 
 @router.get("/media")
-def media(search: str | None = Query(default=None, max_length=120), page: int = Query(1, ge=1), page_size: int = Query(60, ge=1, le=200), db: Session = Depends(get_db)):
+def media(search: str | None = Query(default=None, max_length=120), page: int = Query(1, ge=1, le=1000), page_size: int = Query(60, ge=1, le=200), db: Session = Depends(get_db)):
     return _list(db, MediaAsset, search, None, None, page, page_size)
 
 
@@ -320,24 +346,103 @@ def media(search: str | None = Query(default=None, max_length=120), page: int = 
 def get_settings(db: Session = Depends(get_db)):
     return {item.key: item.value for item in db.query(WebsiteSetting).all()}
 
+class GeneralSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    website_title: str = Field(default="", max_length=160)
+    website_description: str = Field(default="", max_length=500)
+    default_language: str = Field(default="en", pattern="^(en|ar)$")
+    allow_arabic: bool = True
+    footer_text: str = Field(default="", max_length=300)
+
+class SeoSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: str = Field(default="", max_length=255)
+    description: str = Field(default="", max_length=500)
+    canonical_url: str = Field(default="", max_length=600)
+    @field_validator("canonical_url")
+    @classmethod
+    def _canonical(cls, value: str) -> str:
+        value = value.strip().rstrip("/")
+        if value:
+            parsed = urlparse(value)
+            if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+                raise ValueError("canonical_url must be an absolute http(s) URL")
+        return value
+
+class SettingsInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    general: GeneralSettings | None = None
+    seo: SeoSettings | None = None
+
 @router.put("/settings")
-def update_settings(payload: dict, db: Session = Depends(get_db), admin: AdminUser = Depends(get_current_admin)):
-    for key, value in payload.items():
-        if not isinstance(key, str) or len(key) > 120:
-            raise HTTPException(status_code=422, detail="Invalid settings key")
+def update_settings(payload: SettingsInput, db: Session = Depends(get_db), admin: AdminUser = Depends(get_current_admin)):
+    for key, value in payload.model_dump(exclude_unset=True).items():
+        if value is None:
+            continue
         setting = db.query(WebsiteSetting).filter(WebsiteSetting.key == key).first()
         if setting:
-            setting.value = value if isinstance(value, dict) else {"value": value}
+            setting.value = value
         else:
-            db.add(WebsiteSetting(key=key, value=value if isinstance(value, dict) else {"value": value}))
+            db.add(WebsiteSetting(key=key, value=value))
     log_activity(db, "updated", "settings", None, f"Website settings updated by {admin.email}")
     db.commit()
     return {item.key: item.value for item in db.query(WebsiteSetting).all()}
 
 
 @router.get("/activity")
-def activity(page: int = Query(1, ge=1), page_size: int = Query(30, ge=1, le=100), db: Session = Depends(get_db)):
+def activity(page: int = Query(1, ge=1, le=1000), page_size: int = Query(30, ge=1, le=100), db: Session = Depends(get_db)):
     query = db.query(ActivityLog).order_by(desc(ActivityLog.created_at))
     total = query.count()
     items = query.offset((page - 1) * page_size).limit(page_size).all()
     return {"items": [serialize(item, db, False) for item in items], "total": total, "page": page, "page_size": page_size}
+
+
+# --- Soft-delete restore + revision history (generic over CMS resources) ---
+from app.models import ContentRevision as _ContentRevision
+from app.services.content import restore_record as _restore_record, restore_revision as _restore_revision
+
+_RESOURCE_MODELS = {
+    "projects": (Project, "project"), "research": (ResearchItem, "research"),
+    "articles": (Article, "article"), "skills": (Skill, "skill"),
+    "experiences": (Experience, "experience"), "education": (Education, "education"),
+    "certifications": (Certification, "certification"), "pages": (CustomPage, "page"),
+    "messages": (ContactMessage, "message"),
+}
+_ENTITY_MODELS = {name: model for model, name in _RESOURCE_MODELS.values()}
+
+
+@router.post("/{resource}/{record_id}/restore")
+def restore_deleted(resource: str, record_id: int, db: Session = Depends(get_db)):
+    if resource == "revisions":  # generic route would otherwise shadow revision restore
+        return restore_from_revision(record_id, db)
+    entry = _RESOURCE_MODELS.get(resource)
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Unknown resource")
+    model, name = entry
+    return serialize(_restore_record(db, model, record_id, name), db)
+
+
+@router.get("/revisions")
+def list_revisions(entity_type: str = Query(..., max_length=80),
+                   entity_id: int = Query(..., ge=1),
+                   page: int = Query(1, ge=1, le=1000), page_size: int = Query(30, ge=1, le=100),
+                   db: Session = Depends(get_db)):
+    query = db.query(_ContentRevision).filter(
+        _ContentRevision.entity_type == entity_type,
+        _ContentRevision.entity_id == entity_id,
+    ).order_by(_ContentRevision.created_at.desc(), _ContentRevision.id.desc())
+    total = query.count()
+    rows = query.offset((page - 1) * page_size).limit(page_size).all()
+    return {"items": [{"id": r.id, "entity_type": r.entity_type, "entity_id": r.entity_id,
+                       "action": r.action, "created_at": r.created_at.isoformat() if r.created_at else None,
+                       "snapshot": r.snapshot} for r in rows],
+            "total": total, "page": page, "page_size": page_size}
+
+
+@router.post("/revisions/{revision_id}/restore")
+def restore_from_revision(revision_id: int, db: Session = Depends(get_db)):
+    revision = db.get(_ContentRevision, revision_id)
+    if revision is None or revision.entity_type not in _ENTITY_MODELS:
+        raise HTTPException(status_code=404, detail="Revision not found")
+    model = _ENTITY_MODELS[revision.entity_type]
+    return serialize(_restore_revision(db, model, revision, revision.entity_type), db)

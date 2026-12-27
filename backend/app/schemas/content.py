@@ -1,18 +1,95 @@
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, HttpUrl, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
+from datetime import date, datetime
 from typing import Any
 from urllib.parse import urlparse
 
 
+SAFE_URL_SCHEMES = {"http", "https", "mailto", "tel"}
+
+def validate_safe_url(value: str) -> str:
+    """Allow only web/mail/phone links or local paths; block javascript:/data: etc."""
+    value = (value or "").strip()
+    if not value:
+        return value
+    if len(value) > 600:
+        raise ValueError("URL must be at most 600 characters")
+    if any(ord(ch) < 32 for ch in value):
+        raise ValueError("URL contains control characters")
+    if value.startswith("/") and not value.startswith("//"):
+        return value
+    parsed = urlparse(value)
+    if parsed.scheme.lower() not in SAFE_URL_SCHEMES:
+        raise ValueError("URL must use https, http, mailto, tel or a local path")
+    if parsed.scheme.lower() in {"http", "https"} and not parsed.netloc:
+        raise ValueError("URL must include a host")
+    return value
+
+def _validate_date(value: str) -> str:
+    value = (value or "").strip()
+    if not value:
+        return value
+    try:
+        date.fromisoformat(value[:10])
+    except ValueError as exc:
+        raise ValueError("Date must use YYYY-MM-DD") from exc
+    return value
+
 class InputBase(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="after")
+    def _bound_payload(self):
+        for name, value in self.__dict__.items():
+            if isinstance(value, str) and len(value) > 50000:
+                raise ValueError(f"{name} must be at most 50000 characters")
+            if isinstance(value, list):
+                if len(value) > 200:
+                    raise ValueError(f"{name} must contain at most 200 items")
+                for item in value:
+                    if isinstance(item, str) and len(item) > 2000:
+                        raise ValueError(f"{name} items must be at most 2000 characters")
+        return self
+
+    @model_validator(mode="after")
+    def _validate_urls_and_dates(self):
+        for name in ("documentation_url", "github_url", "live_url", "paper_url", "credential_url"):
+            if hasattr(self, name):
+                setattr(self, name, validate_safe_url(getattr(self, name) or ""))
+        for name in ("start_date", "completion_date", "publication_date", "issue_date", "end_date"):
+            if hasattr(self, name):
+                setattr(self, name, _validate_date(getattr(self, name) or ""))
+        refs = getattr(self, "references", None)
+        if isinstance(refs, list):
+            for ref in refs:
+                if isinstance(ref, dict) and ref.get("url"):
+                    ref["url"] = validate_safe_url(str(ref["url"]))
+        socials = getattr(self, "social_links", None)
+        if isinstance(socials, list):
+            for link in socials:
+                if isinstance(link, dict) and link.get("url"):
+                    link["url"] = validate_safe_url(str(link["url"]))
+        email = getattr(self, "email", None)
+        if isinstance(email, str) and email.strip():
+            # Reuse EmailStr validation without making the field required.
+            from pydantic import TypeAdapter
+            TypeAdapter(EmailStr).validate_python(email.strip())
+            self.email = email.strip().lower()
+        return self
+
+    @field_validator("status", mode="before", check_fields=False)
+    @classmethod
+    def _validate_status(cls, value):
+        if value not in (None, "draft", "published", "archived"):
+            raise ValueError("Status must be draft, published, or archived")
+        return value
 
 
 class ProjectInput(InputBase):
     slug: str | None = None
     title: str = Field(min_length=1, max_length=220)
-    title_ar: str = ""
-    excerpt: str = ""
-    excerpt_ar: str = ""
+    title_ar: str = Field(default="", max_length=220)
+    excerpt: str = Field(default="", max_length=600)
+    excerpt_ar: str = Field(default="", max_length=600)
     description: str = ""
     description_ar: str = ""
     problem: str = ""
@@ -33,10 +110,10 @@ class ProjectInput(InputBase):
     features: list[str] = Field(default_factory=list)
     technologies: list[str] = Field(default_factory=list)
     tags: list[str] = Field(default_factory=list)
-    category: str = "Other"
+    category: str = Field(default="Other", max_length=120)
     github_url: str = ""
     live_url: str = ""
-    project_status: str = "Completed"
+    project_status: str = Field(default="Completed", max_length=80)
     start_date: str = ""
     completion_date: str = ""
     status: str = "draft"
@@ -44,14 +121,14 @@ class ProjectInput(InputBase):
     sort_order: int = 0
     cover_media_id: int | None = None
     media_ids: list[int] = Field(default_factory=list)
-    seo_title: str = ""
-    seo_description: str = ""
+    seo_title: str = Field(default="", max_length=255)
+    seo_description: str = Field(default="", max_length=500)
 
 
 class ResearchInput(InputBase):
     slug: str | None = None
     title: str = Field(min_length=1, max_length=220)
-    title_ar: str = ""
+    title_ar: str = Field(default="", max_length=220)
     abstract: str = ""
     abstract_ar: str = ""
     description: str = ""
@@ -60,47 +137,47 @@ class ResearchInput(InputBase):
     methodology_ar: str = ""
     findings: str = ""
     findings_ar: str = ""
-    category: str = "AI Research"
+    category: str = Field(default="AI Research", max_length=120)
     technologies: list[str] = Field(default_factory=list)
     references: list[dict[str, Any]] = Field(default_factory=list)
     related_project_ids: list[int] = Field(default_factory=list)
     paper_url: str = ""
-    doi: str = ""
+    doi: str = Field(default="", max_length=255)
     publication_date: str = ""
     pdf_media_id: int | None = None
     cover_media_id: int | None = None
     status: str = "draft"
     is_featured: bool = False
-    seo_title: str = ""
-    seo_description: str = ""
+    seo_title: str = Field(default="", max_length=255)
+    seo_description: str = Field(default="", max_length=500)
 
 
 class ArticleInput(InputBase):
     slug: str | None = None
     title: str = Field(min_length=1, max_length=220)
-    title_ar: str = ""
-    excerpt: str = ""
-    excerpt_ar: str = ""
+    title_ar: str = Field(default="", max_length=220)
+    excerpt: str = Field(default="", max_length=600)
+    excerpt_ar: str = Field(default="", max_length=600)
     content: str = ""
     content_ar: str = ""
-    author: str = ""
-    category: str = "General"
+    author: str = Field(default="", max_length=160)
+    category: str = Field(default="General", max_length=120)
     tags: list[str] = Field(default_factory=list)
     reading_time: int = Field(default=1, ge=1, le=300)
     status: str = "draft"
     is_featured: bool = False
     published_at: str = ""
     cover_media_id: int | None = None
-    seo_title: str = ""
-    seo_description: str = ""
+    seo_title: str = Field(default="", max_length=255)
+    seo_description: str = Field(default="", max_length=500)
     social_image_media_id: int | None = None
 
 
 class SkillInput(InputBase):
     name: str = Field(min_length=1, max_length=120)
-    name_ar: str = ""
-    category: str = "Other"
-    icon: str = ""
+    name_ar: str = Field(default="", max_length=200)
+    category: str = Field(default="Other", max_length=120)
+    icon: str = Field(default="", max_length=100)
     description: str = ""
     description_ar: str = ""
     proficiency: int | None = Field(default=None, ge=0, le=100)
@@ -110,15 +187,15 @@ class SkillInput(InputBase):
 
 class ExperienceInput(InputBase):
     role: str = Field(min_length=1, max_length=180)
-    role_ar: str = ""
-    organization: str = ""
-    organization_ar: str = ""
+    role_ar: str = Field(default="", max_length=180)
+    organization: str = Field(default="", max_length=180)
+    organization_ar: str = Field(default="", max_length=180)
     description: str = ""
     description_ar: str = ""
     start_date: str = ""
     end_date: str = ""
-    location: str = ""
-    location_ar: str = ""
+    location: str = Field(default="", max_length=180)
+    location_ar: str = Field(default="", max_length=180)
     is_current: bool = False
     sort_order: int = 0
     is_visible: bool = True
@@ -126,11 +203,11 @@ class ExperienceInput(InputBase):
 
 class EducationInput(InputBase):
     institution: str = Field(min_length=1, max_length=180)
-    institution_ar: str = ""
-    degree: str = ""
-    degree_ar: str = ""
-    field_of_study: str = ""
-    field_of_study_ar: str = ""
+    institution_ar: str = Field(default="", max_length=180)
+    degree: str = Field(default="", max_length=180)
+    degree_ar: str = Field(default="", max_length=180)
+    field_of_study: str = Field(default="", max_length=180)
+    field_of_study_ar: str = Field(default="", max_length=180)
     description: str = ""
     description_ar: str = ""
     start_date: str = ""
@@ -141,9 +218,9 @@ class EducationInput(InputBase):
 
 class CertificationInput(InputBase):
     name: str = Field(min_length=1, max_length=200)
-    name_ar: str = ""
-    issuer: str = ""
-    issuer_ar: str = ""
+    name_ar: str = Field(default="", max_length=200)
+    issuer: str = Field(default="", max_length=180)
+    issuer_ar: str = Field(default="", max_length=180)
     issue_date: str = ""
     credential_url: str = ""
     description: str = ""
@@ -153,22 +230,22 @@ class CertificationInput(InputBase):
 
 
 class ProfileInput(InputBase):
-    display_name: str = ""
-    display_name_ar: str = ""
-    professional_title: str = ""
-    professional_title_ar: str = ""
-    headline: str = ""
-    headline_ar: str = ""
+    display_name: str = Field(default="", max_length=160)
+    display_name_ar: str = Field(default="", max_length=160)
+    professional_title: str = Field(default="", max_length=220)
+    professional_title_ar: str = Field(default="", max_length=220)
+    headline: str = Field(default="", max_length=300)
+    headline_ar: str = Field(default="", max_length=300)
     bio: str = ""
     bio_ar: str = ""
     about: str = ""
     about_ar: str = ""
     professional_summary: str = ""
     professional_summary_ar: str = ""
-    location: str = ""
-    location_ar: str = ""
-    email: str = ""
-    phone: str = ""
+    location: str = Field(default="", max_length=180)
+    location_ar: str = Field(default="", max_length=180)
+    email: str = Field(default="", max_length=255)
+    phone: str = Field(default="", max_length=60)
     avatar_media_id: int | None = None
     cv_media_id: int | None = None
     interests: list[str] = Field(default_factory=list)

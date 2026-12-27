@@ -1,6 +1,6 @@
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { Activity, BookOpen, BriefcaseBusiness, ChevronDown, ExternalLink, FileText, GraduationCap, Images, LayoutDashboard, LogOut, Mail, Menu, Search, Settings, ShieldCheck, UserRound, Wrench, X, Files } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useAuth } from '../auth/AuthContext'
 
 const sections = [
@@ -31,10 +31,11 @@ export default function AdminLayout() {
   const [mobileOpen, setMobileOpen] = useState(false)
   const [profileOpen, setProfileOpen] = useState(false)
   const signOut = async () => { await logout(); navigate('/admin/login') }
+  useEffect(() => { document.documentElement.lang = 'en'; document.documentElement.dir = 'ltr' }, [])
   return <div className="admin-shell">
     {mobileOpen && <button className="mobile-scrim" aria-label="Close menu" onClick={() => setMobileOpen(false)} />}
     <aside className={`admin-sidebar ${mobileOpen ? 'is-open' : ''}`}>
-      <div className="brand-lockup"><div className="brand-mark">P<span>.</span></div><div><strong>PORTFOLIO</strong><small>CONTROL CENTER</small></div><button className="icon-button sidebar-close" onClick={() => setMobileOpen(false)}><X size={18} /></button></div>
+      <div className="brand-lockup"><div className="brand-mark">P<span>.</span></div><div><strong>PORTFOLIO</strong><small>CONTROL CENTER</small></div><button className="icon-button sidebar-close" aria-label="Close menu" onClick={() => setMobileOpen(false)}><X size={18} /></button></div>
       <div className="workspace-label">PERSONAL WORKSPACE</div>
       <nav className="side-nav">
         {sections.map((section) => <div className="nav-section" key={section.label}>
@@ -48,7 +49,7 @@ export default function AdminLayout() {
     </aside>
     <main className="admin-main">
       <header className="admin-topbar">
-        <button className="icon-button mobile-menu" onClick={() => setMobileOpen(true)}><Menu size={20} /></button>
+        <button className="icon-button mobile-menu" aria-label="Open menu" onClick={() => setMobileOpen(true)}><Menu size={20} /></button>
         <div className="topbar-breadcrumb"><span>Workspace</span><span className="crumb-slash">/</span><strong>Admin console</strong></div>
         <div className="topbar-actions">
           <a className="topbar-public-link" href="/" target="_blank" rel="noreferrer"><ExternalLink size={15} /> View website</a>
