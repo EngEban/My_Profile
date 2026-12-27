@@ -72,10 +72,12 @@ def test_knowledge_answer_from_published_content():
         assert "RAG" in reply
 
 
-def test_forbidden_topic_and_commitment_guardrails():
+def test_forbidden_topic_and_commitment_guardrails(monkeypatch):
+    from app.core.config import settings
+    monkeypatch.setattr(settings, "agent_forbidden_topics", "project-x")
     with TestClient(app) as client:
         token = _session(client)["session_token"]
-        assert "ما عندي معلومات منشورة" in _msg(client, token, "شو هو Melyron؟")["reply"]
+        assert "ما عندي معلومات منشورة" in _msg(client, token, "شو هو project-x؟")["reply"]
         reply = _msg(client, token, "شو سعر المشروع وموعد التسليم؟")["reply"]
         assert "ما بقدر أحدد سعر" in reply
 
@@ -150,4 +152,5 @@ def test_llm_provider_disabled_and_output_guardrails(monkeypatch):
     assert agent_brain._provider_reply([{"role": "user", "content": "hi"}]) is None
     assert agent_brain.sanitize_reply("أنا إيبان وأقبل المشروع", "ar")
     assert "can't set a price" in agent_brain.sanitize_reply("I am Eban and I accept the project", "en")
-    assert agent_brain.sanitize_reply("Melyron details", "en") is None
+    monkeypatch.setattr(settings, "agent_forbidden_topics", "project-x")
+    assert agent_brain.sanitize_reply("project-x details", "en") is None

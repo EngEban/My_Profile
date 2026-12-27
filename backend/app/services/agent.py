@@ -7,7 +7,7 @@ same guardrails; the default needs no paid service or secret.
 """
 import re
 
-FORBIDDEN_TOPICS = ("melyron", "ميلرون", "automl-agent")
+from app.core.config import settings
 COMMITMENT_PATTERNS = (
     r"\b(price|cost|quote|discount|deadline|deliver(y|ed)? by|accept(ed)? (the )?(project|job))\b",
     r"(سعر|تكلفة|خصم|موعد التسليم|تقبل المشروع|قبول المشروع)",
@@ -58,7 +58,7 @@ def detect_language(text: str, fallback: str = "ar") -> str:
 
 def is_forbidden(text: str) -> bool:
     low = (text or "").casefold()
-    return any(topic in low for topic in FORBIDDEN_TOPICS)
+    return any(topic in low for topic in settings.agent_forbidden_topic_list)
 
 
 def asks_commitment(text: str) -> bool:

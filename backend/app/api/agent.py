@@ -88,6 +88,7 @@ def start_session(payload: SessionInput, request: Request, db: Session = Depends
     greeting_id = greeting_msg.id
     db.commit()
     return {"session_token": token, "language": lang, "greeting": greeting,
+            "llm_enabled": settings.agent_llm_enabled,
             "greeting_message_id": greeting_id,
             "suggestions": (["شو خدماتك؟", "اعرض مشاريع الذكاء الاصطناعي", "بدي أطلب مشروع"]
                             if lang == "ar" else
@@ -220,9 +221,10 @@ def send_message(payload: MessageInput, db: Session = Depends(get_db)):
         prefix = svc.commitment_reply(lang) + "\n" if svc.asks_commitment(text) else ""
         reply = prefix + svc.QUESTIONS[lang][first]
     else:
-        history_rows = (db.query(AgentMessage).filter(AgentMessage.session_id == session.id)
-                        .order_by(AgentMessage.id.desc()).limit(11).all())
-        history = [{"role": r.role, "content": r.content} for r in reversed(history_rows[:-1])]
+        history_rows = (db.query(AgentMessage).filter(AgentMessage.session_id == session.id,
+                                                       AgentMessage.id != visitor_msg.id)
+                        .order_by(AgentMessage.id.desc()).limit(10).all())
+        history = [{"role": r.role, "content": r.content} for r in reversed(history_rows)]
         reply = agent_brain.answer(db, text, lang, history) or svc.knowledge_answer(db, text, lang) or (
             "ما عندي جواب منشور عن هاد السؤال، وما بدي أخترع. بقدر أستلم طلبك أو سؤالك وأوصله لإيبان — اكتب «بدي أطلب مشروع»."
             if lang == "ar" else
