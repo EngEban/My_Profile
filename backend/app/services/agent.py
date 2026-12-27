@@ -65,8 +65,65 @@ def asks_commitment(text: str) -> bool:
     return any(re.search(p, text or "", re.IGNORECASE) for p in COMMITMENT_PATTERNS)
 
 
+def normalize_text(text: str) -> str:
+    value = (text or "").casefold()
+    value = re.sub(r"[\u064b-\u065f\u0670]", "", value)
+    value = value.replace("أ", "ا").replace("إ", "ا").replace("آ", "ا").replace("ؤ", "و").replace("ئ", "ي").replace("ى", "ي").replace("ة", "ه")
+    value = re.sub(r"[^\w\u0600-\u06FF]+", " ", value.replace("،", " ").replace("؟", " ").replace("؛", " "))
+    return re.sub(r"\s+", " ", value).strip()
+
+
 def wants_intake(text: str) -> bool:
+    normalized = normalize_text(text)
+    if re.search(r"\b(not ready|not yet|no need|don t need|do not need)\b", normalized):
+        return False
+    if any(phrase in normalized for phrase in ("مش جاهز", "مو جاهز", "لسا ما", "ما بدي اوظف", "لا اريد التوظيف")):
+        return False
+    # Questions about existing work are answered from content, not intake.
+    if re.search(r"^(what|which|show|tell me about)\b.*\b(build|built|project|projects|work)\b", normalized):
+        return False
+    if re.search(r"^(شو|ما|ماذا|اعرض|وريني)\b.*(مشروع|مشاريع|عملته|بني|اعمال)", normalized) and not any(
+            phrase in normalized for phrase in ("بدي اطلب", "اريد اطلب", "عندي مشروع", "بدي مشروع")):
+        return False
     return any(re.search(p, text or "", re.IGNORECASE) for p in INTAKE_INTENT)
+
+
+def is_cancel(text: str) -> bool:
+    return normalize_text(text) in {"cancel", "stop", "never mind", "الغاء", "الغي", "وقف", "بطلت", "خلص الغي"}
+
+
+def is_question(text: str) -> bool:
+    value = (text or "").strip()
+    normalized = normalize_text(value)
+    return value.endswith(("?", "؟")) or bool(re.match(
+        r"^(what|which|how|when|where|who|why|can|could|do|does|is|are|شو|ما|ماذا|كيف|متى|وين|من|ليش|هل|بتقدر|تقدر)\b",
+        normalized))
+
+
+def valid_contact(text: str) -> bool:
+    value = (text or "").strip()
+    if EMAIL_RE.fullmatch(value):
+        return True
+    digits = re.sub(r"\D", "", value)
+    return bool(PHONE_RE.fullmatch(value)) and 8 <= len(digits) <= 15
+
+
+FIELD_ALIASES = {
+    "name": "name", "الاسم": "name", "contact": "contact", "التواصل": "contact",
+    "request type": "request_type", "type": "request_type", "النوع": "request_type",
+    "description": "description", "الوصف": "description",
+    "timeline": "timeline", "الجدول الزمني": "timeline", "الموعد": "timeline",
+}
+
+
+def parse_field_edit(text: str) -> tuple[str, str] | None:
+    match = re.match(r"^\s*(?:edit|change|عدل|عدّل|غير|غيّر)\s+(.+?)\s*[:：]\s*(.+)$",
+                     text or "", re.IGNORECASE)
+    if not match:
+        return None
+    field = FIELD_ALIASES.get(normalize_text(match.group(1)))
+    value = match.group(2).strip()
+    return (field, value) if field and value else None
 
 
 def commitment_reply(lang: str) -> str:
@@ -92,20 +149,38 @@ def summary_text(data: dict, lang: str) -> str:
     if lang == "ar":
         return (f"هذا ما فهمته:\nالاسم: {data.get('name','')}\nالتواصل: {data.get('contact','')}\n"
                 f"النوع: {data.get('request_type','')}\nالوصف: {data.get('description','')}\n"
-                f"الجدول الزمني: {data.get('timeline','')}\nهل أرسله لإيبان؟ (نعم/لا)")
+                f"الجدول الزمني: {data.get('timeline','')}\nهل أرسله لإيبان؟ (نعم/لا، أو عدّل حقل: قيمة)")
     return (f"Here's what I understood:\nName: {data.get('name','')}\nContact: {data.get('contact','')}\n"
             f"Type: {data.get('request_type','')}\nDescription: {data.get('description','')}\n"
-            f"Timeline: {data.get('timeline','')}\nShall I send it to Eban? (yes/no)")
+            f"Timeline: {data.get('timeline','')}\nShall I send it to Eban? (yes/no, or edit field: value)")
+
+
+def confirmation(text: str) -> str:
+    normalized = normalize_text(text)
+    if normalized in {"yes", "y", "ok", "confirm", "send", "نعم", "اه", "ايوه", "تمام", "ارسل", "ابعت"}:
+        return "yes"
+    if normalized in {"no", "n", "cancel", "لا", "لا شكرا", "الغاء"}:
+        return "no"
+    return "unclear"
 
 
 def is_confirmation(text: str) -> bool:
-    return (text or "").strip().casefold() in {"yes", "y", "ok", "confirm", "نعم", "اه", "أيوه", "ايوه", "تمام", "أرسل", "ارسل"}
+    return confirmation(text) == "yes"
+
+
+def _keyword_present(blob: str, keyword: str) -> bool:
+    if re.fullmatch(r"[a-z0-9 ]+", keyword):
+        return bool(re.search(rf"(?<![a-z0-9]){re.escape(keyword)}(?![a-z0-9])", blob))
+    return keyword in blob
 
 
 def classify(data: dict) -> dict:
-    blob = " ".join(str(data.get(k) or "") for k in data).casefold()
-    fit = "in_scope" if any(k in blob for k in FIT_KEYWORDS) else "review"
-    urgent = any(k in blob for k in URGENT_KEYWORDS)
+    blob = " ".join(str(data.get(k) or "") for k in ("request_type", "description", "timeline")).casefold()
+    fit = "in_scope" if any(_keyword_present(blob, k) for k in FIT_KEYWORDS) else "review"
+    normalized = normalize_text(blob)
+    negated_urgency = bool(re.search(r"\b(not|no|never|non)\s+(urgent|asap|immediate)\b", normalized)) or any(
+        phrase in normalized for phrase in ("مش عاجل", "مو عاجل", "ليس عاجل", "غير عاجل"))
+    urgent = (not negated_urgency) and any(_keyword_present(blob, k) for k in URGENT_KEYWORDS)
     complete = all(str(data.get(f) or "").strip() for f in INTAKE_FIELDS)
     contact_ok = bool(EMAIL_RE.search(str(data.get("contact") or "")) or PHONE_RE.search(str(data.get("contact") or "")))
     priority = "urgent" if urgent else ("high" if fit == "in_scope" and complete else "normal")

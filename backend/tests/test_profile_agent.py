@@ -91,7 +91,7 @@ def test_full_intake_creates_classified_lead(monkeypatch):
         _msg(client, token, "client@example.com")
         _msg(client, token, "مشروع جديد")
         _msg(client, token, "نظام RAG بـ Python وFastAPI")
-        summary = _msg(client, token, "شهر")["reply"]
+        summary = _msg(client, token, "عاجل خلال شهر")["reply"]
         assert "هل أرسله" in summary
         done = _msg(client, token, "نعم")
         assert done["lead_created"] is True
