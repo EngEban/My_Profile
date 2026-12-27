@@ -120,7 +120,7 @@ def test_persona_prompt_examples_and_retrieval():
     persona = agent_brain.load_persona()
     assert persona["owner"]["name_en"] == "Eban Tbail"
     assert persona["examples"]
-    assert persona["owner_to_complete"]
+    assert persona["owner_to_complete"] == []
     db = SL()
     try:
         chunks = agent_brain.retrieve(db, "بدي نظام RAG للمستندات", "ar")
