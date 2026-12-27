@@ -3,7 +3,6 @@ import re
 
 from app.services.agent_text import EMAIL_RE, PHONE_RE, normalize_text
 
-
 INTAKE_INTENT = (
     r"\b(project|hire|hiring|consult|build|develop|job|work with|request|freelance)\b",
     r"(مشروع|توظيف|استشارة|اطلب|أطلب|طلب|تعاون|تطوير|بناء نظام|شغل)",
@@ -54,11 +53,11 @@ FOCUS_STEER = {
 
 
 _INTAKE_NEGATIONS = (
-    r"\b(not ready|not yet|no need|don t need|do not need|not decided|"
+    (r"\b(not ready|not yet|no need|don t need|do not need|not decided|"
     r"haven t decided|have not decided|just asking|just curious|"
-    r"want to know|curious about)\b",
-    r"(مش جاهز|مو جاهز|لسا ما قررت|ما قررت|ما بدي اطلب|ما بدي اوظف|"
-    r"لا اريد التوظيف|بدي اعرف|عندي فضول|بس بسأل|بس بسال)",
+    r"want to know|curious about)\b"),
+    (r"(مش جاهز|مو جاهز|لسا ما قررت|ما قررت|ما بدي اطلب|ما بدي اوظف|"
+    r"لا اريد التوظيف|بدي اعرف|عندي فضول|بس بسأل|بس بسال)"),
 )
 
 # Intake starts only on an explicit first-person request. A topic keyword
@@ -66,30 +65,30 @@ _INTAKE_NEGATIONS = (
 # questions about Eban's experience or capability are answered first.
 _EXPLICIT_INTAKE_PATTERNS = (
     # English: I/we want, need, would like, are looking for...
-    r"\b(i|we)\s+(really\s+)?(want|need|would like|d like|are looking|am looking|"
-    r"have a project|have an idea)\b",
+    (r"\b(i|we)\s+(really\s+)?(want|need|would like|d like|are looking|am looking|"
+    r"have a project|have an idea)\b"),
     r"\b(looking to hire|looking for (a|an|someone)|hire (eban|you|a|an))\b",
     r"\b(please\s+)?(record|register|take)\s+(my|our)\s+request\b",
     r"\b(request|book)\s+(a|an)\s+\w+\s*(project|consultation|service)?\b",
     r"\b(help me|help us)\s+(build|develop|create|make|design)\b",
     # Can/could you build *for me/us* (or a concrete deliverable) is a
     # request; can you work with X is a capability question.
-    r"\b(can|could)\s+(you|eban)\s+(build|make|develop|create|design|help)\b.*"
+    (r"\b(can|could)\s+(you|eban)\s+(build|make|develop|create|design|help)\b.*"
     r"\b(for me|for us|my|our|website|app|application|dashboard|system|platform|"
-    r"chatbot|api|site|store|shop)\b",
+    r"chatbot|api|site|store|shop)\b"),
     # Arabic: بدي / محتاج / أريد / حابب ... (but not بدي أعرف, handled above)
-    r"(بدي|محتاج|محتاجين|نحتاج|احتاج|اريد|حابب|ارغب|بدنا)\s+"
-    r"(اطلب|اوظف|استشاره|مشروع|مطور|مهندس|حدا|تطوير|بناء|اعمل|ابني|ابدأ|ابدا|اتعاون|خدمه|نطلب|بطلب|طلب|ايبان)",
+    (r"(بدي|محتاج|محتاجين|نحتاج|احتاج|اريد|حابب|ارغب|بدنا)\s+"
+    r"(اطلب|اوظف|استشاره|مشروع|مطور|مهندس|حدا|تطوير|بناء|اعمل|ابني|ابدأ|ابدا|اتعاون|خدمه|نطلب|بطلب|طلب|ايبان)"),
     r"(عندي|عنا|لدينا)\s+(مشروع|فكره تطبيق|فكرة تطبيق)\b.*(بدي|محتاج|اريد|ينفذ|يبني|تطوير)?",
-    r"(بتقدر|تقدر|ممكن)\s+(تعملي|تعمل لي|تبني لي|تبنيلي|تطور لي|تساعدني|تساعدنا|"
-    r"تعملنا|تبنيلنا)\b",
+    (r"(بتقدر|تقدر|ممكن)\s+(تعملي|تعمل لي|تبني لي|تبنيلي|تطور لي|تساعدني|تساعدنا|"
+    r"تعملنا|تبنيلنا)\b"),
     r"(سجل|سجّل)\s+طلبي\b",
     r"(اوظف|توظيف)\s+(ايبان|إيبان)\b",
 )
 
 _OFFER_TOPICS = (
-    r"\b(project|projects|work|experience|hire|hiring|develop|development|"
-    r"build|built|services|skills|rag|react|fastapi|website|app|backend|api)\b",
+    (r"\b(project|projects|work|experience|hire|hiring|develop|development|"
+    r"build|built|services|skills|rag|react|fastapi|website|app|backend|api)\b"),
     r"(مشروع|مشاريع|شغل|خبره|توظيف|تطوير|خدمات|مهارات|موقع|تطبيق|نظام)",
 )
 

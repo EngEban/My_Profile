@@ -4,8 +4,8 @@ These tests intentionally read the checked-in deployment files. They do not
 require Docker, so CI catches configuration drift even where no daemon exists.
 """
 
-from pathlib import Path
 import re
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 

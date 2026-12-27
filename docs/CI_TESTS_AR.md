@@ -1,21 +1,19 @@
-# CI والاختبارات — المهمة 12
+# CI والاختبارات — المهمتان 12 و19
 
-## ما تضيفه بوابات CI الجديدة
+## بوابات CI
 
-- **Backend:** كل الاختبارات مع تغطية `app` وحد أدنى 85% (المقاس عند الإضافة 89%)، وفحص عدم تقادم عقد API المولّد، وتقييم الوكيل دون اتصال، ودورة Alembic upgrade/downgrade/upgrade على SQLite.
-- **PostgreSQL:** دورة Alembic كاملة على PostgreSQL 16 حقيقي في CI، ثم اختبار الصحة.
+- **Backend:** ruff وmypy (الإعدادات في `backend/pyproject.toml`)، وكل الاختبارات مع تغطية `app` وحد أدنى 85%، وفحص عدم تقادم عقد API المولّد، وتقييم الوكيل دون اتصال، ودورة Alembic upgrade/downgrade/upgrade على SQLite.
+- **PostgreSQL:** دورة Alembic كاملة على PostgreSQL 16 بترميز UTF-8، ثم مجموعة الاختبارات كاملة على PostgreSQL (لا اختبار الصحة فقط).
 - **Frontend:** typecheck وبناء إنتاج وprerender وفحص وصولية `test:a11y` وتدقيق اعتماديات بمستوى high.
 - **E2E:** بناء الواجهة وتشغيل الباك إند وVite preview ثم `test:e2e` على المسارات العربية والإنجليزية وملفات SEO وواجهات API العامة.
 - **Docker:** بناء صورتي الباك إند والفرونت إند.
+- **Compose:** تشغيل الستاك الكامل بأسرار مؤقتة وانتظار الصحة، ثم فحص هيدرز الأمان بما فيها `microphone=(self)`، و`/feed.xml` و`/sitemap.xml`، وجلسة وكيل مع رسائل، وأن `X-Forwarded-For` المزوّر لا يفتح حدّ IP جديداً، ثم `scripts/prerender-postdeploy.sh` وفحص صفحة تفاصيل منشورة.
 
-## خطوة اللصق اليدوية المطلوبة
+## ملف الـworkflow الحقيقي هو البوابة
 
-اتصال GitHub الحالي لا يملك صلاحية كتابة ملفات workflows، لذلك الملف الجاهز للصق موجود في
-`docs/ci-workflow-paste.yml`. الصقه كاملاً مكان محتوى `.github/workflows/ci.yml` على فرع
-المهمة 12 ثم احفظ، وستعمل الوظائف الخمس على الـPR:
-
-https://github.com/EngEban/My_Profile/edit/ci/tests-task12/.github/workflows/ci.yml
-
-بعد اللصق يجب التأكد أن وظائف backend وpostgres-migrations وfrontend وe2e وdocker كلها
-خضراء على رأس الـPR قبل الدمج. اختبار `backend/tests/test_ci_gates.py` يحرس وجود هذه
-البوابات في ملف اللصق واعتماد `pytest-cov` في متطلبات التطوير.
+اختبار `backend/tests/test_ci_gates.py` يحرس وجود هذه البوابات في
+`.github/workflows/ci.yml` نفسه، ونسخة اللصق القديمة
+`docs/ci-workflow-paste.yml` حُذفت. اتصال GitHub الحالي لا يملك صلاحية كتابة
+ملفات workflows، فعند تغيير الـworkflow يُلصق الملف الجديد كاملاً يدوياً مكان
+`.github/workflows/ci.yml` على فرع المهمة ثم يُحفظ، وبعدها يجب التأكد أن كل
+الوظائف خضراء على رأس الـPR قبل الدمج.

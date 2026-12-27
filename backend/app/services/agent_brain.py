@@ -14,16 +14,26 @@ import urllib.request
 from app.core.config import settings
 from app.services.agent_persona import _chunk, load_persona, persona_chunks  # noqa: F401
 from app.services.agent_prompt import (  # noqa: F401
-    _western_digits, build_system_prompt, example_messages, sanitize_reply,
+    _western_digits,
+    build_system_prompt,
+    example_messages,
+    sanitize_reply,
 )
 from app.services.agent_retrieval import (  # noqa: F401
-    ARABIC_MARKS_RE, STOPWORDS, TOKEN_RE, _normalize, _tokens, all_chunks,
-    cms_chunks, rank_chunks, retrieve,
+    ARABIC_MARKS_RE,
+    STOPWORDS,
+    TOKEN_RE,
+    _normalize,
+    _tokens,
+    all_chunks,
+    cms_chunks,
+    rank_chunks,
+    retrieve,
 )
+from app.services.agent_text import is_forbidden
 from app.services.agent_tools import TOOL_DEFINITIONS, ToolContext, execute_tool
 
 logger = logging.getLogger("app.agent.llm")
-from app.services.agent_text import is_forbidden
 
 
 def _provider_chat(messages: list[dict], tools: list[dict] | None = None,
@@ -162,7 +172,7 @@ def complete_prepared(prepared: dict, lang: str, *, allow_provider: bool = True,
                             message = _provider_reply(messages, tools=TOOL_DEFINITIONS)
                         except TypeError:
                             message = _provider_reply(messages)
-                except Exception:
+                except Exception:  # noqa: BLE001 - provider failure must fall back, never 500
                     # Any provider failure falls back deterministically; it
                     # must never break or block the conversation.
                     fallback_reason = "provider_error"

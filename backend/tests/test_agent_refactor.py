@@ -43,8 +43,15 @@ def test_agent_modules_have_single_responsibilities():
 
 def test_legacy_facades_reexport_the_same_callables():
     from app.services import agent as svc
-    from app.services import agent_brain, agent_intake, agent_knowledge, agent_persona
-    from app.services import agent_prompt, agent_retrieval, agent_text
+    from app.services import (
+        agent_brain,
+        agent_intake,
+        agent_knowledge,
+        agent_persona,
+        agent_prompt,
+        agent_retrieval,
+        agent_text,
+    )
 
     assert svc.normalize_text is agent_text.normalize_text
     assert svc.classify is agent_intake.classify

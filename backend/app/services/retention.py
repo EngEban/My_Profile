@@ -1,43 +1,52 @@
+
 """Daily retention purge, safe across multiple workers.
 
 A singleton claim row is atomically advanced at most once per day, so only
 one worker runs the purge even when several processes poll.
 """
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
+from typing import cast
 
-from sqlalchemy import update
+from sqlalchemy import CursorResult, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.models import (ActivityLog, AgentLead, AgentMessage, AgentSession,
-                        ContactMessage, ContentRevision, RetentionState)
+from app.models import (
+    ActivityLog,
+    AgentLead,
+    AgentMessage,
+    AgentSession,
+    ContactMessage,
+    ContentRevision,
+    RetentionState,
+)
 
 CLAIM_INTERVAL = timedelta(days=1)
 
 
 def claim_retention_run(db: Session, now: datetime | None = None) -> bool:
     """Atomically claim today's retention run; False if another worker has it."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     if db.get(RetentionState, 1) is None:
         db.add(RetentionState(id=1, last_run_at=None))
         try:
             db.commit()
         except IntegrityError:
             db.rollback()
-    result = db.execute(
+    result = cast("CursorResult", db.execute(
         update(RetentionState)
         .where(RetentionState.id == 1)
         .where((RetentionState.last_run_at.is_(None))
                | (RetentionState.last_run_at <= now - CLAIM_INTERVAL))
         .values(last_run_at=now)
-    )
+    ))
     db.commit()
     return result.rowcount == 1
 
 
 def run_retention(db: Session, now: datetime | None = None) -> dict[str, int]:
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     counts: dict[str, int] = {}
 
     # Contact PII: purge by age, and soft-deleted messages sooner.

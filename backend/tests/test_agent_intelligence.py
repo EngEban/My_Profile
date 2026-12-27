@@ -1,8 +1,8 @@
 import json
 
+from app import models  # noqa: F401
 from app.db.base import Base
 from app.db.session import SessionLocal, engine
-from app import models  # noqa: F401
 from app.models import Project
 
 Base.metadata.create_all(bind=engine)

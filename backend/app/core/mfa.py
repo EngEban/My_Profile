@@ -35,7 +35,7 @@ def _key() -> bytes:
 def encrypt_secret(secret: str) -> str:
     nonce = secrets.token_bytes(16)
     plain = secret.encode()
-    cipher = bytes(a ^ b for a, b in zip(plain, _keystream(_key(), nonce, len(plain))))
+    cipher = bytes(a ^ b for a, b in zip(plain, _keystream(_key(), nonce, len(plain)), strict=True))
     tag = hmac.new(_key(), b"tag" + nonce + cipher, hashlib.sha256).digest()[:16]
     return base64.urlsafe_b64encode(nonce + tag + cipher).decode()
 
@@ -46,7 +46,7 @@ def decrypt_secret(value: str) -> str:
     expected = hmac.new(_key(), b"tag" + nonce + cipher, hashlib.sha256).digest()[:16]
     if not hmac.compare_digest(tag, expected):
         raise ValueError("Stored MFA secret failed integrity check")
-    plain = bytes(a ^ b for a, b in zip(cipher, _keystream(_key(), nonce, len(cipher))))
+    plain = bytes(a ^ b for a, b in zip(cipher, _keystream(_key(), nonce, len(cipher)), strict=True))
     return plain.decode()
 
 

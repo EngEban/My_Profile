@@ -3,7 +3,6 @@ import re
 
 from app.core.config import settings
 
-
 # Patterns run on normalized text (see asks_commitment): Arabic ة -> ه,
 # hamza variants folded, punctuation removed, English lowercased.
 COMMITMENT_PATTERNS = (
@@ -61,8 +60,8 @@ _QUESTION_PATTERNS = (
     # English interrogatives need a following auxiliary/subject pattern;
     # a leading word alone is also common in free-text answers such as
     # "do a website..." or "when possible".
-    r"^(what|which|how|when|where|who|why)\s+"
-    r"(is|are|was|were|do|does|did|can|could|will|would|should|much|many|long)\b",
+    (r"^(what|which|how|when|where|who|why)\s+"
+    r"(is|are|was|were|do|does|did|can|could|will|would|should|much|many|long)\b"),
     r"^(what|which)\s+(services|projects|experience|skills|technologies)\b",
     r"^(can|could|do|does|did|will|would)\s+(you|he|she|eban)\b",
     r"^(is|are|was|were)\s+(it|this|that|you|he|she|eban)\b",

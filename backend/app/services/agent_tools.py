@@ -138,11 +138,11 @@ def execute_tool(name: str, args, snapshot: list[dict],
         }, ensure_ascii=False)
     if name == "request_handoff":
         try:
-            parsed = _RequestHandoffArgs.model_validate(args)
+            handoff = _RequestHandoffArgs.model_validate(args)
         except ValidationError:
             return json.dumps({"error": "invalid handoff reason"})
         ctx = context if context is not None else ToolContext()
-        ctx.effects.append({"type": "request_handoff", "reason": parsed.reason})
+        ctx.effects.append({"type": "request_handoff", "reason": handoff.reason})
         return json.dumps({"ok": True, "mode_changed": False,
                            "notification": "throttled_by_code"})
     safe = [c for c in snapshot or []
@@ -152,7 +152,7 @@ def execute_tool(name: str, args, snapshot: list[dict],
         if len(query) < 2 or is_forbidden(query):
             return json.dumps({"error": "query is required"})
         results = rank_chunks(safe, query[:200], limit=_limit(args, 4, 6))
-        payload = {"results": [_public(c) for c in results]}
+        payload: dict = {"results": [_public(c) for c in results]}
         if not results:
             payload["message"] = "no approved information"
         return json.dumps(payload, ensure_ascii=False)

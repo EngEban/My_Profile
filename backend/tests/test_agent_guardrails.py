@@ -48,6 +48,7 @@ def test_sanitize_allows_quoted_published_timeline():
 
 def test_history_order_excludes_current_and_keeps_oldest(monkeypatch):
     from fastapi.testclient import TestClient
+
     import app.api.agent as agent_api
     from app.main import app
     captured = []

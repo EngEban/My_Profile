@@ -87,7 +87,7 @@ def test_owner_takeover_end_to_end(client, monkeypatch):
     assert any("need help" in c for c in contents)
     # Reading the transcript clears the unread marker.
     after = client.get("/api/v1/admin/agent/sessions").json()["items"]
-    assert [s for s in after if s["id"] == sid][0]["unread_count"] == 0
+    assert next(s for s in after if s["id"] == sid)["unread_count"] == 0
 
     reply = client.post(f"/api/v1/admin/agent/sessions/{sid}/reply",
                         json={"content": "Hi, this is Eban. Tell me more."})

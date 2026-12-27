@@ -1,24 +1,27 @@
 import asyncio
-from contextlib import asynccontextmanager
 import logging
-from uuid import uuid4
-from fastapi import FastAPI, Request, Depends
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
-from fastapi.responses import JSONResponse, PlainTextResponse, Response
-from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy import inspect
-from app.core.config import settings
-from app.db.session import engine, SessionLocal, get_db
-from app import models  # noqa: F401 - register model metadata
-from app.api import auth, admin, public, media, agent
-from app.models import AdminUser, Project, ResearchItem, Article, CustomPage, WebsiteSetting
-from app.services.content import published
-from sqlalchemy.orm import Session
-from app.core.security import hash_password
-from app.schemas.responses import HealthResponse, RootResponse
-from xml.sax.saxutils import escape
+from contextlib import asynccontextmanager, suppress
+from datetime import datetime
 from urllib.parse import quote
+from uuid import uuid4
+from xml.sax.saxutils import escape
+
+from fastapi import Depends, FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, PlainTextResponse, Response
+from fastapi.staticfiles import StaticFiles
+from sqlalchemy import inspect
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
+
+from app import models  # noqa: F401 - register model metadata
+from app.api import admin, agent, auth, media, public
+from app.core.config import settings
+from app.core.security import hash_password
+from app.db.session import SessionLocal, engine, get_db
+from app.models import AdminUser, Article, CustomPage, Project, ResearchItem, WebsiteSetting
+from app.schemas.responses import HealthResponse, RootResponse
+from app.services.content import published
 
 logger = logging.getLogger("portfolio.api")
 
@@ -79,10 +82,8 @@ async def lifespan(app: FastAPI):
         worker.cancel()
         retention_worker.cancel()
         for task in (worker, retention_worker):
-            try:
+            with suppress(asyncio.CancelledError):
                 await task
-            except asyncio.CancelledError:
-                pass
 
 
 _docs_enabled = settings.environment in {"development", "test"}
@@ -162,7 +163,7 @@ def sitemap_xml(db: Session = Depends(get_db)):
     general = db.query(WebsiteSetting).filter(WebsiteSetting.key == "general").first()
     allow_arabic = not (general and isinstance(general.value, dict) and general.value.get("allow_arabic") is False)
     languages = ("en", "ar") if allow_arabic else ("en",)
-    entries: list[tuple[str, str, str, object | None, str | None]] = []
+    entries: list[tuple[str, str, str, datetime | None, str]] = []
     for language in languages:
         for path, frequency, priority in (
             ("", "weekly", "1.0"), ("/about", "monthly", "0.7"),
@@ -177,7 +178,7 @@ def sitemap_xml(db: Session = Depends(get_db)):
             shared_path = f"{prefix}{quote(slug, safe='')}"
             for language in languages:
                 entries.append((f"/{language}{shared_path}", "monthly", "0.6", updated_at, shared_path))
-    grouped: dict[str, list[tuple[str, str, str, object | None, str | None]]] = {}
+    grouped: dict[str, list[tuple[str, str, str, datetime | None, str]]] = {}
     for entry in entries:
         grouped.setdefault(entry[4] or entry[0], []).append(entry)
     xml_items = []

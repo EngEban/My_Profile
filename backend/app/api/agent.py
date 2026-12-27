@@ -9,13 +9,20 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_admin
 from app.db.session import get_db
+from app.schemas.responses import (
+    AgentLeadPageResponse,
+    AgentLeadRecord,
+    AgentMessageResponse,
+    AgentPollResponse,
+    AgentSessionResponse,
+    AgentSessionsResponse,
+    AgentTranscriptResponse,
+    AgentTransitionResponse,
+)
 from app.services import agent_admin, agent_brain, agent_conversation  # noqa: F401
-from app.services.agent_common import enqueue_new_visitor as _enqueue_new_visitor  # noqa: F401
+from app.services.agent_common import enqueue_new_visitor as _enqueue_new_visitor
 from app.services.agent_conversation import MessageCommand
-from app.services.notifications import enqueue_owner  # noqa: F401
-from app.schemas.responses import (AgentLeadPageResponse, AgentLeadRecord, AgentMessageResponse,
-    AgentPollResponse, AgentSessionResponse, AgentSessionsResponse, AgentTranscriptResponse,
-    AgentTransitionResponse)
+from app.services.notifications import enqueue_owner
 
 public_router = APIRouter(prefix="/public/agent", tags=["Profile Agent"])
 admin_router = APIRouter(prefix="/admin/agent", tags=["Profile Agent Admin"],

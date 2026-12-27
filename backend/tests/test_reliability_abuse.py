@@ -1,5 +1,5 @@
 from collections.abc import Generator
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -91,9 +91,9 @@ def test_smtp_outbox_retries_outside_request_and_claims_once(client_db, monkeypa
         assert calls == [1]
 
         # A fresh claim by another worker cannot be sent by this worker.
-        row.next_attempt_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+        row.next_attempt_at = datetime.now(UTC) - timedelta(seconds=1)
         row.status = "processing"
-        row.locked_at = datetime.now(timezone.utc)
+        row.locked_at = datetime.now(UTC)
         row.lock_token = "other-worker"
         db.commit()
         assert notifications.process_outbox_once(db)["attempted"] == 0
@@ -224,6 +224,7 @@ def test_email_failures_delay_but_do_not_hard_lock_owner(client_db, monkeypatch)
     client, Session = client_db
     import hashlib
     import hmac
+
     from app.api import auth as auth_api
     from app.models import RateLimitHit
     delays = []

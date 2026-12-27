@@ -1,15 +1,18 @@
+from contextlib import suppress
 from io import BytesIO
 from pathlib import Path
 from uuid import uuid4
+
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from sqlalchemy.orm import Session
+
 from app.api.deps import get_current_admin
 from app.core.config import settings
 from app.db.session import get_db
-from app.models import AdminUser, MediaAsset, Profile, Project, ResearchItem, Article, CustomPage
+from app.models import AdminUser, Article, CustomPage, MediaAsset, Profile, Project, ResearchItem
 from app.schemas.content import MediaAltTextInput
-from app.services.content import serialize, log_activity
 from app.schemas.responses import MediaRecordResponse, MessageResponse
+from app.services.content import log_activity, serialize
 
 router = APIRouter(prefix="/admin/media", tags=["Media Library"], dependencies=[Depends(get_current_admin)])
 
@@ -51,7 +54,7 @@ def _sanitize_image(content: bytes, ext: str):
                         resized_frames = []
                         for frame in frames:
                             resized = frame.copy()
-                            resized.thumbnail((target, target * 4), Image.LANCZOS)
+                            resized.thumbnail((target, target * 4), Image.Resampling.LANCZOS)
                             if resized.mode in {"RGBA", "LA"} or (resized.mode == "P" and "transparency" in resized.info):
                                 resized = resized.convert("RGBA")
                             elif resized.mode != "RGB":
@@ -188,8 +191,7 @@ def delete_media(media_id: int, db: Session = Depends(get_db)):
     db.delete(media)
     db.commit()
     for candidate in [path, *variant_paths]:
-        try:
+        # Orphan file is safer than a dangling DB reference.
+        with suppress(OSError):
             candidate.unlink(missing_ok=True)
-        except OSError:
-            pass  # Orphan file is safer than a dangling DB reference.
     return {"message": "Media file deleted"}

@@ -9,7 +9,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.api.deps import get_db
-from app.core.mfa import totp_code, verify_totp, encrypt_secret, decrypt_secret
+from app.core.mfa import decrypt_secret, encrypt_secret, totp_code, verify_totp
 from app.core.security import hash_password
 from app.db.base import Base
 from app.main import app

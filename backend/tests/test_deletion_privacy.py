@@ -1,5 +1,5 @@
 from collections.abc import Generator
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -13,8 +13,16 @@ from app.core.config import settings
 from app.core.security import hash_password
 from app.db.base import Base
 from app.main import app
-from app.models import (AdminUser, AgentLead, AgentMessage, AgentSession, Article,
-                        ContactMessage, ContentRevision, Project)
+from app.models import (
+    AdminUser,
+    AgentLead,
+    AgentMessage,
+    AgentSession,
+    Article,
+    ContactMessage,
+    ContentRevision,
+    Project,
+)
 
 
 @pytest.fixture
@@ -53,7 +61,7 @@ def _auth(client):
 
 def test_sitemap_and_feed_exclude_soft_deleted(client_db):
     client, Session = client_db
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     with Session() as db:
         db.add_all([
             Article(slug="live-post", title="Live", status="published",
@@ -73,7 +81,7 @@ def test_sitemap_and_feed_exclude_soft_deleted(client_db):
 
 def test_dashboard_excludes_soft_deleted(client_db):
     client, Session = client_db
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     with Session() as db:
         db.add_all([
             Project(slug="live", title="Live", status="published",
@@ -124,13 +132,13 @@ def test_contact_message_delete_creates_no_revision_and_restore_works(client_db)
 
 
 def test_retention_purges_and_keeps_accepted_leads(client_db, monkeypatch):
-    client, Session = client_db
+    _client, Session = client_db
     from app.services.retention import run_retention
 
     monkeypatch.setattr(settings, "deleted_message_retention_days", 30)
     monkeypatch.setattr(settings, "contact_retention_days", 365)
     monkeypatch.setattr(settings, "agent_retention_days", 365)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     old = now - timedelta(days=400)
     with Session() as db:
         db.add_all([
@@ -171,10 +179,10 @@ def test_retention_purges_and_keeps_accepted_leads(client_db, monkeypatch):
 
 
 def test_retention_claim_is_once_per_day(client_db):
-    client, Session = client_db
+    _client, Session = client_db
     from app.services.retention import claim_retention_run
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     with Session() as db:
         assert claim_retention_run(db, now=now) is True
     with Session() as db:

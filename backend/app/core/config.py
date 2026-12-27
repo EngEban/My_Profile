@@ -1,6 +1,8 @@
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlparse
+
 from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -16,7 +18,7 @@ class Settings(BaseSettings):
     secret_key: str = DEFAULT_SECRET
     access_token_expire_minutes: int = 60 * 4
     cookie_secure: bool = False
-    cookie_samesite: str = "lax"
+    cookie_samesite: Literal["lax", "strict", "none"] = "lax"
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8080"
     upload_dir: str = "./uploads"
     max_upload_size_mb: int = 12

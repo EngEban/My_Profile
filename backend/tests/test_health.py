@@ -1,8 +1,9 @@
 from fastapi.testclient import TestClient
-from app.main import app
+
+from app import models  # noqa: F401 - register test metadata
 from app.db.base import Base
 from app.db.session import engine
-from app import models  # noqa: F401 - register test metadata
+from app.main import app
 
 # Tests prepare their schema explicitly; application startup requires Alembic migrations.
 Base.metadata.create_all(bind=engine)

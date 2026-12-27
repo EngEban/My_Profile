@@ -1,18 +1,25 @@
-from datetime import datetime, timezone
-import hmac
 import hashlib
+import hmac
 import time
+from datetime import UTC, datetime
+
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.orm import Session
-from app.db.session import get_db
-from app.models import AdminUser
+
 from app.api.deps import get_current_admin
 from app.core.config import settings
-from app.core.security import verify_password, verify_dummy_password, hash_password, create_access_token, decode_access_token
-from app.models import RateLimitHit
-from app.services.content import rate_limit_exceeded, record_rate_limit_hit, reset_rate_limit
+from app.core.security import (
+    create_access_token,
+    decode_access_token,
+    hash_password,
+    verify_dummy_password,
+    verify_password,
+)
+from app.db.session import get_db
+from app.models import AdminUser, RateLimitHit
 from app.schemas.responses import AdminMeResponse, LoginResponse, MessageResponse, MfaSetupResponse
+from app.services.content import rate_limit_exceeded, record_rate_limit_hit, reset_rate_limit
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
@@ -30,7 +37,7 @@ class PasswordChangeInput(BaseModel):
 
 def _recent_failures(db: Session, scope: str, key_hash: str, window_seconds: int = 900) -> int:
     from datetime import timedelta
-    cutoff = datetime.now(timezone.utc) - timedelta(seconds=window_seconds)
+    cutoff = datetime.now(UTC) - timedelta(seconds=window_seconds)
     return db.query(RateLimitHit.id).filter(
         RateLimitHit.scope == scope, RateLimitHit.key_hash == key_hash,
         RateLimitHit.created_at >= cutoff).count()
@@ -80,8 +87,8 @@ def login(payload: LoginInput, request: Request, response: Response, db: Session
         from app.core.mfa import decrypt_secret, verify_totp_step
         try:
             secret = decrypt_secret(admin.mfa_secret_encrypted or "")
-        except Exception:
-            raise HTTPException(status_code=401, detail="MFA is misconfigured; re-enroll MFA")
+        except Exception:  # noqa: BLE001 - any decrypt failure means MFA is misconfigured
+            raise HTTPException(status_code=401, detail="MFA is misconfigured; re-enroll MFA") from None
         step = (verify_totp_step(secret, payload.totp_code,
                                  last_used_step=admin.mfa_last_used_step)
                 if payload.totp_code else None)
@@ -91,7 +98,7 @@ def login(payload: LoginInput, request: Request, response: Response, db: Session
         admin.mfa_last_used_step = step
     reset_rate_limit(db, "admin_login_ip_email", ip_email_hash)
     reset_rate_limit(db, "admin_login_email", email_hash)
-    admin.last_login_at = datetime.now(timezone.utc)
+    admin.last_login_at = datetime.now(UTC)
     db.commit()
     token = create_access_token(admin.email, admin.token_version)
     response.set_cookie(
@@ -111,7 +118,7 @@ def logout(request: Request, response: Response, db: Session = Depends(get_db)):
             raise HTTPException(status_code=403, detail="Missing CSRF protection header")
         try:
             subject = decode_access_token(token).get("sub")
-        except Exception:
+        except Exception:  # noqa: BLE001 - any token failure means not signed in
             subject = None
         if subject:
             admin = db.query(AdminUser).filter(AdminUser.email == subject).first()
@@ -173,8 +180,8 @@ def mfa_enable(payload: MfaCodeInput, db: Session = Depends(get_db),
         raise HTTPException(status_code=409, detail="Run MFA setup first")
     try:
         secret = decrypt_secret(admin.mfa_secret_encrypted)
-    except Exception:
-        raise HTTPException(status_code=409, detail="Stored MFA secret is unreadable; run setup again")
+    except Exception:  # noqa: BLE001 - any decrypt failure means re-run setup
+        raise HTTPException(status_code=409, detail="Stored MFA secret is unreadable; run setup again") from None
     step = verify_totp_step(secret, payload.code, last_used_step=admin.mfa_last_used_step)
     if step is None:
         raise HTTPException(status_code=400, detail="Authenticator code is incorrect")
@@ -195,7 +202,7 @@ def mfa_disable(payload: MfaDisableInput, db: Session = Depends(get_db),
         raise HTTPException(status_code=400, detail="Password is incorrect")
     try:
         secret = decrypt_secret(admin.mfa_secret_encrypted or "")
-    except Exception:
+    except Exception:  # noqa: BLE001 - unreadable secret fails code verification below
         secret = ""
     step = verify_totp_step(secret, payload.code, last_used_step=admin.mfa_last_used_step)
     if step is None:

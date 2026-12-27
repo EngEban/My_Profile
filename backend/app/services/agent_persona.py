@@ -1,6 +1,5 @@
 """Owner-approved persona loading and persona knowledge chunks."""
 import json
-from functools import lru_cache
 from pathlib import Path
 
 from app.core.config import settings

@@ -1,12 +1,14 @@
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 PASTE_WORKFLOW = ROOT / "docs" / "ci-workflow-paste.yml"
 
 
-def test_paste_ready_workflow_runs_all_quality_gates():
-    assert PASTE_WORKFLOW.exists(), "paste-ready CI workflow is missing"
-    workflow = PASTE_WORKFLOW.read_text()
+def test_real_workflow_runs_all_quality_gates():
+    assert WORKFLOW.exists(), "CI workflow is missing"
+    assert not PASTE_WORKFLOW.exists(), "paste copy must be deleted; the real workflow is the gate"
+    workflow = WORKFLOW.read_text()
     for gate in (
         "--cov=app",
         "--cov-fail-under=",
@@ -16,10 +18,28 @@ def test_paste_ready_workflow_runs_all_quality_gates():
         "npm run test:e2e",
         "postgres:16",
         "docker build",
+        # Task 19 gates
+        "ruff check",
+        "mypy",
+        "docker compose up",
+        "microphone=(self)",
+        "/feed.xml",
+        "/sitemap.xml",
+        "scripts/prerender-postdeploy.sh",
+        "X-Forwarded-For",
     ):
         assert gate in workflow, f"CI gate missing: {gate}"
 
 
-def test_backend_dev_requirements_include_coverage():
+def test_postgres_job_runs_full_suite_not_only_health():
+    workflow = WORKFLOW.read_text()
+    postgres_job = workflow.split("postgres-migrations:", 1)[1].split("\n  frontend:", 1)[0]
+    assert "python -m pytest" in postgres_job
+    assert "tests/test_health.py" not in postgres_job, "PostgreSQL job must run the full suite"
+
+
+def test_backend_dev_requirements_include_quality_tools():
     requirements = (ROOT / "backend" / "requirements-dev.txt").read_text()
-    assert "pytest-cov" in requirements
+    for tool in ("pytest-cov", "ruff", "mypy"):
+        assert tool in requirements, f"{tool} missing from requirements-dev.txt"
+    assert (ROOT / "backend" / "pyproject.toml").exists(), "ruff/mypy config must be committed"

@@ -1,3 +1,4 @@
+
 """Public profile-agent conversation orchestration.
 
 Route handlers stay thin: this module owns session creation, idempotency,
@@ -5,12 +6,13 @@ rate limits, owner-mode handling, intake state transitions, notifications,
 and the transaction boundary around optional provider calls.
 """
 import secrets
+from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
-from typing import Callable
+from datetime import UTC, datetime, timedelta
+from typing import cast
 
 from fastapi import HTTPException
-from sqlalchemy import update
+from sqlalchemy import CursorResult, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -19,7 +21,11 @@ from app.models import AgentLead, AgentLlmUsage, AgentMessage, AgentSession
 from app.services import agent as svc
 from app.services import agent_brain
 from app.services.agent_common import (
-    add_message, enqueue_new_visitor, get_session, hash_value, message_dict,
+    add_message,
+    enqueue_new_visitor,
+    get_session,
+    hash_value,
+    message_dict,
 )
 from app.services.content import rate_limit_exceeded, record_rate_limit_hit
 from app.services.notifications import enqueue_owner
@@ -100,19 +106,19 @@ def _reserve_llm_call(db: Session) -> bool:
     if not (settings.agent_llm_enabled and settings.agent_llm_api_key
             and settings.agent_llm_model):
         return False
-    day = datetime.now(timezone.utc).date().isoformat()
+    day = datetime.now(UTC).date().isoformat()
     if db.get(AgentLlmUsage, day) is None:
         try:
             db.add(AgentLlmUsage(day=day, calls=0))
             db.commit()
         except IntegrityError:
             db.rollback()
-    result = db.execute(
+    result = cast("CursorResult", db.execute(
         update(AgentLlmUsage)
         .where(AgentLlmUsage.day == day,
                AgentLlmUsage.calls < settings.agent_llm_daily_call_cap)
         .values(calls=AgentLlmUsage.calls + 1)
-    )
+    ))
     db.commit()
     return result.rowcount == 1
 
@@ -139,8 +145,8 @@ def _duplicate_result(db: Session, session_id: int, client_message_id: str | Non
     if started is None:
         started = existing.created_at
     if started is not None and started.tzinfo is None:
-        started = started.replace(tzinfo=timezone.utc)
-    if started is not None and datetime.now(timezone.utc) - started > timedelta(seconds=60):
+        started = started.replace(tzinfo=UTC)
+    if started is not None and datetime.now(UTC) - started > timedelta(seconds=60):
         # Stale processing (e.g. the process died mid-provider-call):
         # reprocess the same visitor message instead of 409 forever.
         return {"_stale_visitor_message_id": existing.id}
@@ -189,13 +195,13 @@ def _record_visitor_message(db, session, command, text, lang):
         if duplicate is not None:
             return lang, None, duplicate
         raise HTTPException(status_code=409,
-                            detail="Message is still being processed; retry shortly.")
+                            detail="Message is still being processed; retry shortly.") from None
     return lang, visitor_msg, None
 
 
 def _notify_first_visitor(turn: _Turn) -> None:
     if turn.visitor_count == 0 and turn.session.notified_at is None:
-        turn.session.notified_at = datetime.now(timezone.utc)
+        turn.session.notified_at = datetime.now(UTC)
         turn.session.last_owner_notified_at = turn.session.notified_at
         turn.notify_new_visitor(
             turn.db, "A visitor started talking to your profile agent",
@@ -205,10 +211,10 @@ def _notify_first_visitor(turn: _Turn) -> None:
 
 
 def _handle_owner_mode(turn: _Turn) -> ConversationOutcome:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     last = turn.session.last_owner_notified_at
     if last is not None and last.tzinfo is None:
-        last = last.replace(tzinfo=timezone.utc)
+        last = last.replace(tzinfo=UTC)
     if last is None or now - last >= timedelta(minutes=10):
         turn.session.last_owner_notified_at = now
         turn.notify_owner(turn.db, "New visitor message in your profile agent chat",
@@ -369,14 +375,14 @@ def _handle_intake_field(turn: _Turn) -> ConversationOutcome:
 
 def _handle_new_intake(turn: _Turn) -> ConversationOutcome:
     if turn.session.notified_at is None:
-        turn.session.notified_at = datetime.now(timezone.utc)
+        turn.session.notified_at = datetime.now(UTC)
         turn.session.last_owner_notified_at = turn.session.notified_at
         turn.notify_new_visitor(
             turn.db, "A serious visitor started talking to your profile agent",
             f"Language: {turn.lang}\nFirst message: {turn.text[:500]}\n"
             "Open the admin dashboard to take over, or the agent will record and classify the request.")
     turn.intake.setdefault("initial_message", turn.text[:500])
-    first = svc.next_intake_field(turn.intake)
+    first = svc.next_intake_field(turn.intake) or "description"
     prefix = svc.commitment_reply(turn.lang) + "\n" if svc.asks_commitment(turn.text) else ""
     return ConversationOutcome(
         reply=prefix + svc.QUESTIONS[turn.lang][first],
@@ -486,7 +492,7 @@ def _apply_tool_effects(db, session, outcome, lang, notify_owner) -> None:
             state = {"intake": intake, "awaiting_confirmation": True}
             outcome.prepared_suffix = "\n\n" + svc.summary_text(intake, lang)
     if any(e.get("type") == "request_handoff" for e in effects):
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         last_raw = state.get("last_handoff_notified_at")
         last = None
         if isinstance(last_raw, str):
@@ -495,7 +501,7 @@ def _apply_tool_effects(db, session, outcome, lang, notify_owner) -> None:
             except ValueError:
                 last = None
         if last is not None and last.tzinfo is None:
-            last = last.replace(tzinfo=timezone.utc)
+            last = last.replace(tzinfo=UTC)
         if last is None or now - last >= timedelta(minutes=10):
             reason = next(e.get("reason") for e in effects
                           if e.get("type") == "request_handoff")
@@ -516,7 +522,7 @@ def _complete_prepared(db, session, visitor_msg, outcome, lang, notify_owner=enq
     if visitor_msg.client_message_id:
         visitor_msg.response_payload = {
             "status": "processing",
-            "started_at": datetime.now(timezone.utc).isoformat(),
+            "started_at": datetime.now(UTC).isoformat(),
             "fallback": (outcome.prepared or {}).get("fallback"),
             "suffix": outcome.prepared_suffix,
             "state": outcome.state,
@@ -529,7 +535,7 @@ def _complete_prepared(db, session, visitor_msg, outcome, lang, notify_owner=enq
         answer = agent_brain.complete_prepared(
             outcome.prepared, lang,
             reserve_provider_call=lambda: _reserve_llm_call(db))
-    except Exception:
+    except Exception:  # noqa: BLE001 - provider failure must fall back deterministically
         answer = None
     session = db.get(AgentSession, session_id)
     visitor_msg = db.get(AgentMessage, visitor_message_id)
@@ -540,11 +546,10 @@ def _complete_prepared(db, session, visitor_msg, outcome, lang, notify_owner=enq
         outcome.reply = _fallback_answer(outcome.prepared, outcome.prepared_suffix, lang)
     else:
         outcome.reply = answer + outcome.prepared_suffix
-    if session is not None:
-        if session.mode != "agent":
-            # Owner took over (or closed) during the provider call:
-            # the agent reply must not be added.
-            outcome.reply = None
+    if session is not None and session.mode != "agent":
+        # Owner took over (or closed) during the provider call:
+        # the agent reply must not be added.
+        outcome.reply = None
     return session, visitor_msg
 
 
@@ -557,7 +562,7 @@ def send_message(db: Session, command: MessageCommand, ip: str, *,
     duplicate = _duplicate_result(db, session.id, command.client_message_id)
     if duplicate is not None and "_stale_visitor_message_id" in duplicate:
         visitor_msg = db.get(AgentMessage, duplicate["_stale_visitor_message_id"])
-        payload = dict(visitor_msg.response_payload or {})
+        payload = dict(visitor_msg.response_payload or {}) if visitor_msg else {}
         lang = payload.get("language") or session.language
         prepared = {"fallback": payload.get("fallback")}
         reply = _fallback_answer(prepared, payload.get("suffix") or "", lang)
@@ -600,9 +605,9 @@ def send_message(db: Session, command: MessageCommand, ip: str, *,
             raise
         # The visitor message is already committed; never leave it in
         # "processing" — finalize with the deterministic fallback.
-        session = db.get(AgentSession, session.id)
-        visitor_msg = db.get(AgentMessage, visitor_msg.id)
+        fresh_session = db.get(AgentSession, session.id) or session
+        fresh_visitor_msg = db.get(AgentMessage, visitor_msg.id) or visitor_msg
         reply = _fallback_answer(outcome.prepared, outcome.prepared_suffix, lang)
-        return _finalize(db, session, visitor_msg, reply, lang, outcome.state,
+        return _finalize(db, fresh_session, fresh_visitor_msg, reply, lang, outcome.state,
                          client_message_id=command.client_message_id,
                          drop_reply_if_not_agent=True)
