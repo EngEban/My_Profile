@@ -213,17 +213,63 @@ def _cancel_outcome(lang: str) -> ConversationOutcome:
         state={})
 
 
+def _field_attempts(turn: _Turn, field_name: str) -> int:
+    attempts = turn.state.get("intake_attempts") or {}
+    try:
+        return int(attempts.get(field_name) or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _state_with_attempt(turn: _Turn, field_name: str) -> dict:
+    attempts = dict(turn.state.get("intake_attempts") or {})
+    attempts[field_name] = _field_attempts(turn, field_name) + 1
+    return {"intake": turn.intake, "intake_field": field_name,
+            "intake_attempts": attempts}
+
+
+def _store_intake_field(turn: _Turn, field_name: str, value: str,
+                        partial: bool = False) -> ConversationOutcome:
+    turn.intake[field_name] = value[:1000]
+    if partial:
+        partial_fields = list(turn.intake.get("_partial_fields") or [])
+        if field_name not in partial_fields:
+            partial_fields.append(field_name)
+        turn.intake["_partial_fields"] = partial_fields
+    attempts = dict(turn.state.get("intake_attempts") or {})
+    attempts.pop(field_name, None)
+    next_field = svc.next_intake_field(turn.intake)
+    if next_field:
+        return ConversationOutcome(
+            reply=svc.QUESTIONS[turn.lang][next_field],
+            state={"intake": turn.intake, "intake_field": next_field,
+                   "intake_attempts": attempts})
+    return ConversationOutcome(
+        reply=svc.summary_text(turn.intake, turn.lang),
+        state={"intake": turn.intake, "awaiting_confirmation": True,
+               "intake_attempts": attempts})
+
+
 def _handle_confirmation(turn: _Turn) -> ConversationOutcome:
     edit = svc.parse_field_edit(turn.text)
     if edit:
         field_name, value = edit
-        if field_name == "contact" and not svc.valid_contact(value):
-            return ConversationOutcome(
-                reply=("وسيلة التواصل مش صحيحة. اكتب إيميل صحيح أو رقم هاتف/واتساب صحيح، وبعدها أكد الإرسال."
-                       if turn.lang == "ar" else
-                       "That contact doesn't look valid. Write a valid email or phone/WhatsApp number, then confirm sending."),
-                state=turn.state)
+        if field_name == "contact":
+            extracted = svc.extract_contact(value)
+            if not extracted:
+                return ConversationOutcome(
+                    reply=("وسيلة التواصل مش صحيحة. اكتب إيميل صحيح أو رقم هاتف/واتساب صحيح، وبعدها أكد الإرسال."
+                           if turn.lang == "ar" else
+                           "That contact doesn't look valid. Write a valid email or phone/WhatsApp number, then confirm sending."),
+                    state=turn.state)
+            value = extracted
         turn.intake[field_name] = value[:1000]
+        partial_fields = [f for f in (turn.intake.get("_partial_fields") or [])
+                          if f != field_name]
+        if partial_fields:
+            turn.intake["_partial_fields"] = partial_fields
+        else:
+            turn.intake.pop("_partial_fields", None)
         state = {"intake": turn.intake, "awaiting_confirmation": True}
         return ConversationOutcome(reply=svc.summary_text(turn.intake, turn.lang), state=state)
     if svc.confirmation(turn.text) == "yes":
@@ -246,6 +292,15 @@ def _handle_confirmation(turn: _Turn) -> ConversationOutcome:
             state={"lead_id": lead.id}, lead_created=True)
     if svc.confirmation(turn.text) == "no" or svc.is_cancel(turn.text):
         return _cancel_outcome(turn.lang)
+    if svc.is_question(turn.text):
+        prepared = agent_brain.prepare_answer(turn.db, turn.text, turn.lang, [])
+        if not prepared.get("fallback"):
+            prepared["fallback"] = svc.knowledge_answer(turn.db, turn.text, turn.lang)
+        return ConversationOutcome(
+            reply=None,
+            state={"intake": turn.intake, "awaiting_confirmation": True},
+            prepared=prepared,
+            prepared_suffix="\n\n" + svc.summary_text(turn.intake, turn.lang))
     state = {"intake": turn.intake, "awaiting_confirmation": True}
     prefix = "مش واضح إذا بدك أرسله.\n" if turn.lang == "ar" else "I didn't catch whether to send it.\n"
     return ConversationOutcome(reply=prefix + svc.summary_text(turn.intake, turn.lang), state=state)
@@ -255,28 +310,31 @@ def _handle_intake_field(turn: _Turn) -> ConversationOutcome:
     field_name = turn.state["intake_field"]
     if svc.is_cancel(turn.text):
         return _cancel_outcome(turn.lang)
+    # The pending field is the default interpretation. Only a strong
+    # question signal interrupts intake, and never more than twice for
+    # the same field: on the third non-answer the text is stored and
+    # the eventual lead is marked partial instead of trapping the visitor.
     if svc.is_question(turn.text):
+        if _field_attempts(turn, field_name) >= 2:
+            return _store_intake_field(turn, field_name, turn.text, partial=True)
         prepared = agent_brain.prepare_answer(turn.db, turn.text, turn.lang, [])
         if not prepared.get("fallback"):
             prepared["fallback"] = svc.knowledge_answer(turn.db, turn.text, turn.lang)
         return ConversationOutcome(
-            reply=None, state={"intake": turn.intake, "intake_field": field_name},
+            reply=None, state=_state_with_attempt(turn, field_name),
             prepared=prepared, prepared_suffix="\n\n" + svc.QUESTIONS[turn.lang][field_name])
-    if field_name == "contact" and not svc.valid_contact(turn.text):
-        return ConversationOutcome(
-            reply=("وسيلة التواصل مش صحيحة. اكتب إيميل صحيح أو رقم هاتف/واتساب صحيح."
-                   if turn.lang == "ar" else
-                   "That contact doesn't look valid. Write a valid email or phone/WhatsApp number."),
-            state={"intake": turn.intake, "intake_field": field_name})
-    turn.intake[field_name] = turn.text[:1000]
-    next_field = svc.next_intake_field(turn.intake)
-    if next_field:
-        return ConversationOutcome(
-            reply=svc.QUESTIONS[turn.lang][next_field],
-            state={"intake": turn.intake, "intake_field": next_field})
-    return ConversationOutcome(
-        reply=svc.summary_text(turn.intake, turn.lang),
-        state={"intake": turn.intake, "awaiting_confirmation": True})
+    if field_name == "contact":
+        extracted = svc.extract_contact(turn.text)
+        if not extracted:
+            if _field_attempts(turn, field_name) >= 2:
+                return _store_intake_field(turn, field_name, turn.text, partial=True)
+            return ConversationOutcome(
+                reply=("وسيلة التواصل مش صحيحة. اكتب إيميل صحيح أو رقم هاتف/واتساب صحيح."
+                       if turn.lang == "ar" else
+                       "That contact doesn't look valid. Write a valid email or phone/WhatsApp number."),
+                state=_state_with_attempt(turn, field_name))
+        return _store_intake_field(turn, field_name, extracted)
+    return _store_intake_field(turn, field_name, turn.text)
 
 
 def _handle_new_intake(turn: _Turn) -> ConversationOutcome:

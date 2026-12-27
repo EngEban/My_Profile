@@ -12,6 +12,6 @@ from app.services.agent_intake import (  # noqa: F401
 from app.services.agent_knowledge import knowledge_answer  # noqa: F401
 from app.services.agent_text import (  # noqa: F401
     COMMITMENT_PATTERNS, EMAIL_RE, FIELD_ALIASES, PHONE_RE, asks_commitment,
-    confirmation, detect_language, is_cancel, is_confirmation, is_forbidden,
-    is_question, normalize_text, parse_field_edit, valid_contact,
+    confirmation, detect_language, extract_contact, is_cancel, is_confirmation,
+    is_forbidden, is_question, normalize_text, parse_field_edit, valid_contact,
 )

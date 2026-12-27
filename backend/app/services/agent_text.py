@@ -41,20 +41,58 @@ def is_cancel(text: str) -> bool:
     return normalize_text(text) in {"cancel", "stop", "never mind", "الغاء", "الغي", "وقف", "بطلت", "خلص الغي"}
 
 
+_QUESTION_PATTERNS = (
+    # English interrogatives need a following auxiliary/subject pattern;
+    # a leading word alone is also common in free-text answers such as
+    # "do a website..." or "when possible".
+    r"^(what|which|how|when|where|who|why)\s+"
+    r"(is|are|was|were|do|does|did|can|could|will|would|should|much|many|long)\b",
+    r"^(what|which)\s+(services|projects|experience|skills|technologies)\b",
+    r"^(can|could|do|does|did|will|would)\s+(you|he|she|eban)\b",
+    r"^(is|are|was|were)\s+(it|this|that|you|he|she|eban)\b",
+    # Arabic interrogatives likewise need a question construction, not
+    # merely a first word that also starts answers ("من شهرين", "ما بعرف").
+    # Patterns use normalized spellings (ى -> ي, ة -> ه).
+    r"^(شو|ما|ماذا)\s+(هي|هو|خدمات|مشاريع|خبره|عندك|عند|بيعمل|بعمل)\b",
+    r"^(كيف|متي|وين|ليش)\s+(بيقدر|بقدر|يقدر|بيشتغل|بشتغل|يشتغل|بيعمل|بعمل|يعمل|عندك|عند|ممكن)\b",
+    r"^من\s+(وين|هو|هي)\b",
+    r"^هل\s+\S+",
+    r"^(بتقدر|تقدر)\s+(تشرح|توضح|تحكي|تخبرني|تقلي|تقول)\b",
+)
+
+
 def is_question(text: str) -> bool:
+    """Strong-signal question detection for use during intake.
+
+    The pending field is the default interpretation of a visitor message,
+    so this deliberately requires a question mark or an unambiguous
+    multi-word question pattern rather than a single leading word.
+    """
     value = (text or "").strip()
+    if value.endswith(("?", "؟")):
+        return True
     normalized = normalize_text(value)
-    return value.endswith(("?", "؟")) or bool(re.match(
-        r"^(what|which|how|when|where|who|why|can|could|do|does|is|are|شو|ما|ماذا|كيف|متى|وين|من|ليش|هل|بتقدر|تقدر)\b",
-        normalized))
+    return any(re.match(pattern, normalized) for pattern in _QUESTION_PATTERNS)
+
+
+def extract_contact(text: str) -> str | None:
+    """Extract an email or phone number from a free-text sentence."""
+    value = (text or "").strip()
+    email = EMAIL_RE.search(value)
+    if email:
+        return email.group(0).rstrip(".,;:)")
+    # Accept Arabic-Indic digits as visitors often type them.
+    translated = value.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789"))
+    for match in PHONE_RE.finditer(translated):
+        candidate = match.group(0).strip()
+        digits = re.sub(r"\D", "", candidate)
+        if 8 <= len(digits) <= 15:
+            return ("+" if candidate.startswith("+") else "") + digits
+    return None
 
 
 def valid_contact(text: str) -> bool:
-    value = (text or "").strip()
-    if EMAIL_RE.fullmatch(value):
-        return True
-    digits = re.sub(r"\D", "", value)
-    return bool(PHONE_RE.fullmatch(value)) and 8 <= len(digits) <= 15
+    return extract_contact(text) is not None
 
 
 FIELD_ALIASES = {
