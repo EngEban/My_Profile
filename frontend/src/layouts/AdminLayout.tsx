@@ -2,6 +2,8 @@ import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { Activity, BookOpen, BriefcaseBusiness, ChevronDown, ExternalLink, FileText, GraduationCap, Images, LayoutDashboard, LogOut, Mail, Menu, Search, Settings, ShieldCheck, UserRound, Wrench, X, Files } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useAuth } from '../auth/AuthContext'
+import type { AgentSessionsResponse } from '../api/generated'
+import { queryKeys, useApiQuery } from '../api/query'
 
 const sections = [
   { label: 'Workspace', items: [
@@ -31,6 +33,8 @@ export default function AdminLayout() {
   const navigate = useNavigate()
   const [mobileOpen, setMobileOpen] = useState(false)
   const [profileOpen, setProfileOpen] = useState(false)
+  const agentSessionsQuery = useApiQuery<AgentSessionsResponse>(queryKeys.agentSessionsBadge, '/admin/agent/sessions', { params: { page: 1, page_size: 1 }, staleTime: 10_000, refetchInterval: () => document.visibilityState === 'visible' ? 8000 : false })
+  const totalUnread = agentSessionsQuery.data?.total_unread || 0
   const signOut = async () => { await logout(); navigate('/admin/login') }
   useEffect(() => { document.documentElement.lang = 'en'; document.documentElement.dir = 'ltr' }, [])
   return <div className="admin-shell">
@@ -42,7 +46,7 @@ export default function AdminLayout() {
         {sections.map((section) => <div className="nav-section" key={section.label}>
           <div className="nav-section-title">{section.label}</div>
           {section.items.map((item) => <NavLink key={item.to} to={item.to} end={item.end} onClick={() => setMobileOpen(false)} className={({ isActive }) => `side-link ${isActive ? 'active' : ''}`}>
-            <item.icon size={17} strokeWidth={1.8} /><span>{item.label}</span>
+            <item.icon size={17} strokeWidth={1.8} /><span>{item.label}</span>{item.to === '/admin/agent' && totalUnread > 0 && <span className="unread-dot" aria-label={`${totalUnread} unread`} title={`${totalUnread} unread`} />}
           </NavLink>)}
         </div>)}
       </nav>
