@@ -53,19 +53,67 @@ FOCUS_STEER = {
 }
 
 
+_INTAKE_NEGATIONS = (
+    r"\b(not ready|not yet|no need|don t need|do not need|not decided|"
+    r"haven t decided|have not decided|just asking|just curious|"
+    r"want to know|curious about)\b",
+    r"(مش جاهز|مو جاهز|لسا ما قررت|ما قررت|ما بدي اطلب|ما بدي اوظف|"
+    r"لا اريد التوظيف|بدي اعرف|عندي فضول|بس بسأل|بس بسال)",
+)
+
+# Intake starts only on an explicit first-person request. A topic keyword
+# (project / work / development, مشروع / شغل / تطوير) is never enough:
+# questions about Eban's experience or capability are answered first.
+_EXPLICIT_INTAKE_PATTERNS = (
+    # English: I/we want, need, would like, are looking for...
+    r"\b(i|we)\s+(really\s+)?(want|need|would like|d like|are looking|am looking|"
+    r"have a project|have an idea)\b",
+    r"\b(looking to hire|looking for (a|an|someone)|hire (eban|you|a|an))\b",
+    r"\b(please\s+)?(record|register|take)\s+(my|our)\s+request\b",
+    r"\b(request|book)\s+(a|an)\s+\w+\s*(project|consultation|service)?\b",
+    r"\b(help me|help us)\s+(build|develop|create|make|design)\b",
+    # Can/could you build *for me/us* (or a concrete deliverable) is a
+    # request; can you work with X is a capability question.
+    r"\b(can|could)\s+(you|eban)\s+(build|make|develop|create|design|help)\b.*"
+    r"\b(for me|for us|my|our|website|app|application|dashboard|system|platform|"
+    r"chatbot|api|site|store|shop)\b",
+    # Arabic: بدي / محتاج / أريد / حابب ... (but not بدي أعرف, handled above)
+    r"(بدي|محتاج|محتاجين|نحتاج|احتاج|اريد|حابب|ارغب|بدنا)\s+"
+    r"(اطلب|اوظف|استشاره|مشروع|مطور|مهندس|حدا|تطوير|بناء|اعمل|ابني|ابدأ|ابدا|اتعاون|خدمه|نطلب|بطلب|طلب|ايبان)",
+    r"(عندي|عنا|لدينا)\s+(مشروع|فكره تطبيق|فكرة تطبيق)\b.*(بدي|محتاج|اريد|ينفذ|يبني|تطوير)?",
+    r"(بتقدر|تقدر|ممكن)\s+(تعملي|تعمل لي|تبني لي|تبنيلي|تطور لي|تساعدني|تساعدنا|"
+    r"تعملنا|تبنيلنا)\b",
+    r"(سجل|سجّل)\s+طلبي\b",
+    r"(اوظف|توظيف)\s+(ايبان|إيبان)\b",
+)
+
+_OFFER_TOPICS = (
+    r"\b(project|projects|work|experience|hire|hiring|develop|development|"
+    r"build|built|services|skills|rag|react|fastapi|website|app|backend|api)\b",
+    r"(مشروع|مشاريع|شغل|خبره|توظيف|تطوير|خدمات|مهارات|موقع|تطبيق|نظام)",
+)
+
+INTAKE_OFFER = {
+    "ar": "\n\nإذا بدك، بقدر أسجّل طلبك لإيبان. أكتب «نعم» وببدأ بجمع التفاصيل.",
+    "en": "\n\nIf you'd like, I can record your request for Eban. Write 'yes' and I'll start collecting the details.",
+}
+
+
 def wants_intake(text: str) -> bool:
     normalized = normalize_text(text)
-    if re.search(r"\b(not ready|not yet|no need|don t need|do not need)\b", normalized):
+    if any(re.search(p, normalized) for p in _INTAKE_NEGATIONS):
         return False
-    if any(phrase in normalized for phrase in ("مش جاهز", "مو جاهز", "لسا ما", "ما بدي اوظف", "لا اريد التوظيف")):
+    return any(re.search(p, normalized) for p in _EXPLICIT_INTAKE_PATTERNS)
+
+
+def might_want_intake(text: str) -> bool:
+    """Unsure cases: answer first, then offer to record a request."""
+    if wants_intake(text):
         return False
-    # Questions about existing work are answered from content, not intake.
-    if re.search(r"^(what|which|show|tell me about)\b.*\b(build|built|project|projects|work)\b", normalized):
+    normalized = normalize_text(text)
+    if any(re.search(p, normalized) for p in _INTAKE_NEGATIONS):
         return False
-    if re.search(r"^(شو|ما|ماذا|اعرض|وريني)\b.*(مشروع|مشاريع|عملته|بني|اعمال)", normalized) and not any(
-            phrase in normalized for phrase in ("بدي اطلب", "اريد اطلب", "عندي مشروع", "بدي مشروع")):
-        return False
-    return any(re.search(p, text or "", re.IGNORECASE) for p in INTAKE_INTENT)
+    return any(re.search(p, normalized) for p in _OFFER_TOPICS)
 
 
 def commitment_reply(lang: str) -> str:

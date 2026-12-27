@@ -379,8 +379,19 @@ def _prepare_general_answer(turn: _Turn) -> ConversationOutcome:
     prepared = agent_brain.prepare_answer(turn.db, turn.text, turn.lang, history)
     if not prepared.get("fallback"):
         prepared["fallback"] = svc.knowledge_answer(turn.db, turn.text, turn.lang)
-    suffix = svc.FOCUS_STEER[turn.lang] if turn.visitor_count + 1 >= svc.FOCUS_STEER_AFTER else ""
-    return ConversationOutcome(reply=None, state=turn.state, prepared=prepared,
+    state = {k: v for k, v in turn.state.items() if k != "pending_intake_offer"}
+    suffix = ""
+    fallback = prepared.get("fallback") or ""
+    already_offered = any(marker in fallback for marker in
+                          ("أسجّل طلبك", "أسجل طلبك", "record your request"))
+    if turn.visitor_count + 1 >= svc.FOCUS_STEER_AFTER:
+        suffix = svc.FOCUS_STEER[turn.lang]
+    elif svc.might_want_intake(turn.text) and not already_offered:
+        # Unsure intent: answer the question, offer once to record a
+        # request, and only switch state if the visitor says yes next.
+        suffix = svc.INTAKE_OFFER[turn.lang]
+        state["pending_intake_offer"] = True
+    return ConversationOutcome(reply=None, state=state, prepared=prepared,
                                prepared_suffix=suffix)
 
 
@@ -393,6 +404,13 @@ def _route_turn(turn: _Turn) -> ConversationOutcome:
         return _handle_confirmation(turn)
     if turn.state.get("intake_field"):
         return _handle_intake_field(turn)
+    if turn.state.get("pending_intake_offer"):
+        if svc.confirmation(turn.text) == "yes":
+            return _handle_new_intake(turn)
+        if svc.confirmation(turn.text) == "no" or svc.is_cancel(turn.text):
+            return _cancel_outcome(turn.lang)
+        turn.state = {k: v for k, v in turn.state.items()
+                      if k != "pending_intake_offer"}
     if svc.asks_commitment(turn.text) or svc.wants_intake(turn.text):
         return _handle_new_intake(turn)
     return _prepare_general_answer(turn)
