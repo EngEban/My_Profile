@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { ArrowDown, ArrowUp, Eye, FilePlus2, Globe, History, Pencil, Plus, RotateCcw, Save, Search, Trash2, X } from 'lucide-react'
-import { api, fieldErrorsFromError, type FieldErrors, type PageResult } from '../api/client'
+import { api, fieldErrorsFromError, type FieldErrors } from '../api/client'
+import type { AdminPageResponse, ContentRecordResponse, CustomPageInput, MediaPageResponse, MediaRecordResponse, MessageResponse } from '../api/generated'
+import { queryKeys, useApiQuery } from '../api/query'
 import RevisionHistory from '../components/RevisionHistory'
 import { useSite } from '../site/SiteContext'
 import { PageBlocks, type CustomPageBlock } from './PageBlocks'
@@ -11,7 +13,7 @@ type PageRecord = {
   navigation_label?: string; navigation_label_ar?: string; navigation_order: number
   seo_title?: string; seo_description?: string; social_image_media_id?: number | null; updated_at?: string
 }
-type MediaItem = { id: number; filename: string; url: string; mime_type: string; alt_text?: string }
+type MediaItem = MediaRecordResponse
 type DraftForm = Omit<PageRecord, 'id'>
 const emptyForm: DraftForm = {
   slug: '', title: '', title_ar: '', excerpt: '', excerpt_ar: '', blocks: [], status: 'draft',
@@ -55,14 +57,10 @@ function normalizeBlocks(blocks: CustomPageBlock[]): CustomPageBlock[] {
 
 export default function PagesPage() {
   const { language } = useSite()
-  const [items, setItems] = useState<PageRecord[]>([])
-  const [media, setMedia] = useState<MediaItem[]>([])
   const [search, setSearch] = useState('')
   const [status, setStatus] = useState('')
-  const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
-  const [mediaWarning, setMediaWarning] = useState('')
   const [notice, setNotice] = useState('')
   const [editorOpen, setEditorOpen] = useState(false)
   const [previewOpen, setPreviewOpen] = useState(false)
@@ -70,32 +68,21 @@ export default function PagesPage() {
   const [form, setForm] = useState<DraftForm>(emptyForm)
   const [deleted, setDeleted] = useState(false)
   const [page, setPage] = useState(1)
-  const [total, setTotal] = useState(0)
   const [historyItem, setHistoryItem] = useState<PageRecord | null>(null)
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
   const pageSize = 20
 
-  const load = useCallback(async () => {
-    setLoading(true); setError('')
-    try {
-      const [pageResult, mediaResult] = await Promise.allSettled([
-        api.get<PageResult<PageRecord>>('/admin/pages', { params: { search: search || undefined, status: status || undefined, deleted: deleted || undefined, page, page_size: pageSize } }),
-        api.get<PageResult<MediaItem>>('/admin/media', { params: { page: 1, page_size: 200 } }),
-      ])
-      if (pageResult.status === 'rejected') throw pageResult.reason
-      setItems(pageResult.value.data.items || []); setTotal(pageResult.value.data.total || 0)
-      if (mediaResult.status === 'fulfilled') {
-        setMedia(mediaResult.value.data.items || [])
-        setMediaWarning('')
-      } else {
-        setMedia([])
-        setMediaWarning('Pages loaded, but the Media Library could not be loaded. Image blocks will be unavailable until it reconnects.')
-      }
-    } catch (err) { setError(err instanceof Error ? err.message : 'Could not load page data.') }
-    finally { setLoading(false) }
-  }, [search, status, deleted, page])
-  useEffect(() => { const timer = window.setTimeout(() => void load(), 220); return () => window.clearTimeout(timer) }, [load])
-
+  const [debouncedSearch, setDebouncedSearch] = useState('')
+  useEffect(() => { const timer = window.setTimeout(() => setDebouncedSearch(search), 220); return () => window.clearTimeout(timer) }, [search])
+  const pageParams = { search: debouncedSearch || undefined, status: status || undefined, deleted: deleted || undefined, page, page_size: pageSize }
+  const pagesQuery = useApiQuery<AdminPageResponse>(queryKeys.admin('pages', pageParams), '/admin/pages', { params: pageParams, staleTime: 15_000, placeholderData: previous => previous })
+  const mediaQuery = useApiQuery<MediaPageResponse>(queryKeys.admin('media', { page: 1, page_size: 200 }), '/admin/media', { params: { page: 1, page_size: 200 }, staleTime: 15_000 })
+  const items = (pagesQuery.data?.items || []) as unknown as PageRecord[]
+  const total = pagesQuery.data?.total || 0
+  const media = mediaQuery.data?.items || []
+  const loading = pagesQuery.isPending
+  const mediaWarning = mediaQuery.isError ? 'Pages loaded, but the Media Library could not be loaded. Image blocks will be unavailable until it reconnects.' : ''
+  const load = () => Promise.all([pagesQuery.refetch(), mediaQuery.refetch()])
   const openCreate = () => { setEditing(null); setForm({ ...emptyForm, blocks: [] }); setEditorOpen(true); setNotice('') }
   const openEdit = (item: PageRecord) => {
     setEditing(item)
@@ -121,25 +108,25 @@ export default function PagesPage() {
   const submit = async (event: FormEvent) => {
     event.preventDefault(); setSaving(true); setError(''); setNotice(''); setFieldErrors({})
     try {
-      const payload = { ...form, blocks: normalizeBlocks(form.blocks) }
+      const payload = { ...form, blocks: normalizeBlocks(form.blocks) } as unknown as CustomPageInput
       const response = editing
-        ? await api.put(`/admin/pages/${editing.id}`, payload)
-        : await api.post('/admin/pages', payload)
+        ? await api.put<ContentRecordResponse>(`/admin/pages/${editing.id}`, payload)
+        : await api.post<ContentRecordResponse>('/admin/pages', payload)
       setNotice(form.status === 'published' ? 'Page saved and published.' : 'Page saved. It is not visible to visitors until published.')
-      setEditing(response.data as PageRecord)
-      setForm({ ...emptyForm, ...(response.data as PageRecord), blocks: (response.data.blocks || []) as CustomPageBlock[] })
+      setEditing(response.data as unknown as PageRecord)
+      setForm({ ...emptyForm, ...(response.data as unknown as PageRecord), blocks: ((response.data as unknown as PageRecord).blocks || []) as CustomPageBlock[] })
       await load()
     } catch (err) { setFieldErrors(fieldErrorsFromError(err)); setError(err instanceof Error ? err.message : 'Could not save the page.') }
     finally { setSaving(false) }
   }
   const remove = async (item: PageRecord) => {
     if (!window.confirm(`Delete “${item.title}”? It moves to Deleted, where you can restore it.`)) return
-    try { await api.delete(`/admin/pages/${item.id}`); setItems(current => current.filter(page => page.id !== item.id)); setNotice('Page moved to Deleted. You can restore it from the Deleted filter.') }
+    try { await api.delete<MessageResponse>(`/admin/pages/${item.id}`); await load(); setNotice('Page moved to Deleted. You can restore it from the Deleted filter.') }
     catch (err) { setError(err instanceof Error ? err.message : 'Could not delete the page.') }
   }
 
   const restore = async (item: PageRecord) => {
-    try { await api.post(`/admin/pages/${item.id}/restore`); setNotice('Page restored.'); await load() }
+    try { await api.post<ContentRecordResponse>(`/admin/pages/${item.id}/restore`); setNotice('Page restored.'); await load() }
     catch (err) { setError(err instanceof Error ? err.message : 'Could not restore the page.') }
   }
   const pageCount = Math.max(1, Math.ceil(total / pageSize))
@@ -149,7 +136,7 @@ export default function PagesPage() {
   return <div className="page-stack pages-management">
     <div className="page-heading"><div><span className="eyebrow">CONTENT WORKSPACE / CUSTOM PAGES</span><h1>{pageTitle}</h1><p>Create custom pages without editing React code. Build sections, preview, then publish.</p></div><button className="button button-primary" onClick={openCreate}><Plus size={16} /> Create page</button></div>
     <div className="page-management-stats"><div><span>Total pages</span><strong>{items.length}</strong></div><div><span>Published</span><strong>{publishedCount}</strong></div><div><span>In navigation</span><strong>{items.filter(item => item.show_in_navigation && item.status === 'published').length}</strong></div></div>
-    {notice && <div className="alert alert-success" role="status">{notice}</div>}{mediaWarning && <div className="alert alert-warning" role="status">{mediaWarning}</div>}{error && <div className="alert alert-error" role="alert">{error}<button className="button button-secondary" onClick={() => void load()}>Retry</button></div>}
+    {notice && <div className="alert alert-success" role="status">{notice}</div>}{mediaWarning && <div className="alert alert-warning" role="status">{mediaWarning}</div>}{(error || pagesQuery.error?.message) && <div className="alert alert-error" role="alert">{error || pagesQuery.error?.message}<button className="button button-secondary" onClick={() => void load()}>Retry</button></div>}
     <section className="panel pages-table-panel"><div className="resource-toolbar"><label className="resource-search"><Search size={16} /><input value={search} onChange={event => { setSearch(event.target.value); setPage(1) }} placeholder="Search pages by title or slug…" /></label><select value={status} onChange={event => { setStatus(event.target.value); setPage(1) }}><option value="">All statuses</option><option value="draft">Draft</option><option value="published">Published</option><option value="archived">Archived</option></select><button type="button" className={deleted ? 'button button-secondary' : 'button button-quiet'} aria-pressed={deleted} onClick={() => { setDeleted(value => !value); setPage(1) }}>Deleted</button></div>
       {loading ? <div className="resource-loading">Loading pages…</div> : items.length ? <div className="resource-table-wrap"><table className="resource-table"><thead><tr><th>Page</th><th>URL</th><th>Status</th><th>Navigation</th><th>Updated</th><th>Actions</th></tr></thead><tbody>{items.map(item => <tr key={item.id}><td><strong>{item.title}</strong><small>{item.title_ar}</small></td><td><code>/pages/{item.slug}</code></td><td><span className={`status-pill ${item.status}`}>{item.status}</span></td><td>{item.status === 'published' && item.show_in_navigation ? <span className="pages-nav-visible"><Globe size={13} /> Visible</span> : <span className="muted-text">Hidden</span>}</td><td>{item.updated_at ? new Date(item.updated_at).toLocaleDateString() : '—'}</td><td><div className="row-actions">{deleted
                 ? <button onClick={() => void restore(item)} title="Restore page"><RotateCcw size={15} /></button>

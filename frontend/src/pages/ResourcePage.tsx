@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { ArrowDownUp, Check, Edit3, History, Plus, RotateCcw, Search, Trash2 } from 'lucide-react'
-import { api, type ContentItem, type PageResult } from '../api/client'
+import { api, type ContentItem } from '../api/client'
+import type { AdminPageResponse, ContentRecordResponse, MessageResponse } from '../api/generated'
+import { queryKeys, useApiQuery } from '../api/query'
 import ContentEditor from '../components/ContentEditor'
 import RevisionHistory from '../components/RevisionHistory'
 import { resourceDefinitions } from './resourceConfig'
@@ -10,13 +12,10 @@ export default function ResourcePage({ resource }: { resource: string }) {
   const endpoint = config?.endpoint || resource
   const configFields = config?.fields ?? []
   const singular = config?.singular || resource
-  const [items, setItems] = useState<ContentItem[]>([])
-  const [total, setTotal] = useState(0)
   const [search, setSearch] = useState('')
   const [status, setStatus] = useState('')
   const [category, setCategory] = useState('')
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
+  const [actionError, setError] = useState('')
   const [editorOpen, setEditorOpen] = useState(false)
   const [editing, setEditing] = useState<ContentItem | undefined>()
   const [saving, setSaving] = useState(false)
@@ -24,27 +23,29 @@ export default function ResourcePage({ resource }: { resource: string }) {
   const [deleted, setDeleted] = useState(false)
   const [historyItem, setHistoryItem] = useState<ContentItem | undefined>()
   const pageSize = 20
-  const load = useCallback(async (signal?: AbortSignal) => {
-    setLoading(true); setError('')
-    try { const params: Record<string, string | number> = { page, page_size: pageSize }; if (search) params.search = search; if (status && ['projects', 'research', 'articles'].includes(resource)) params.status = status; if (category) params.category = category; if (deleted) params.deleted = 'true'
-      const { data } = await api.get<PageResult<ContentItem>>(`/admin/${endpoint}`, { params, signal }); setItems(data.items || []); setTotal(data.total || 0)
-    } catch (err) { if ((err as { code?: string })?.code !== 'ERR_CANCELED') setError(err instanceof Error ? err.message : 'Unable to load content') } finally { setLoading(false) }
-  }, [endpoint, page, resource, search, status, category, deleted])
-  useEffect(() => { const controller = new AbortController(); const timer = setTimeout(() => void load(controller.signal), search ? 300 : 0); return () => { clearTimeout(timer); controller.abort() } }, [load, search])
+  const [debouncedSearch, setDebouncedSearch] = useState('')
+  useEffect(() => { const timer = setTimeout(() => setDebouncedSearch(search), search ? 300 : 0); return () => clearTimeout(timer) }, [search])
+  const params = { page, page_size: pageSize, search: debouncedSearch || undefined, status: status && ['projects', 'research', 'articles'].includes(resource) ? status : undefined, category: category || undefined, deleted: deleted || undefined }
+  const resourceQuery = useApiQuery<AdminPageResponse>(queryKeys.admin(endpoint, params), `/admin/${endpoint}`, { params, staleTime: 15_000, placeholderData: previous => previous })
+  const items = (resourceQuery.data?.items || []) as ContentItem[]
+  const total = resourceQuery.data?.total || 0
+  const loading = resourceQuery.isPending
+  const error = actionError || resourceQuery.error?.message || ''
+  const load = () => resourceQuery.refetch()
   const openCreate = () => { setEditing(undefined); setEditorOpen(true) }
   const openEdit = (item: ContentItem) => { setEditing(item); setEditorOpen(true) }
   const save = async (payload: Record<string, unknown>) => {
     setSaving(true)
-    try { if (editing) await api.put(`/admin/${endpoint}/${editing.id}`, payload); else await api.post(`/admin/${endpoint}`, payload); setEditorOpen(false); await load() }
+    try { if (editing) await api.put<ContentRecordResponse>(`/admin/${endpoint}/${editing.id}`, payload); else await api.post<ContentRecordResponse>(`/admin/${endpoint}`, payload); setEditorOpen(false); await load() }
     finally { setSaving(false) }
   }
   const remove = async (item: ContentItem) => {
     const label = item.title || item.name || item.role || singular
     if (!window.confirm(`Delete “${label}”? It moves to Deleted, where you can restore it.`)) return
-    try { await api.delete(`/admin/${endpoint}/${item.id}`); await load() } catch (err) { setError(err instanceof Error ? err.message : 'Unable to delete item') }
+    try { await api.delete<MessageResponse>(`/admin/${endpoint}/${item.id}`); await load() } catch (err) { setError(err instanceof Error ? err.message : 'Unable to delete item') }
   }
   const restore = async (item: ContentItem) => {
-    try { await api.post(`/admin/${endpoint}/${item.id}/restore`); await load() }
+    try { await api.post<ContentRecordResponse>(`/admin/${endpoint}/${item.id}/restore`); await load() }
     catch (err) { setError(err instanceof Error ? err.message : 'Unable to restore item') }
   }
   const entityType = ({ projects: 'project', research: 'research', articles: 'article', skills: 'skill', experiences: 'experience', education: 'education', certifications: 'certification' } as Record<string, string>)[endpoint] || singular

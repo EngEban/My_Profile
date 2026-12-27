@@ -12,6 +12,7 @@ from app.core.config import settings
 from app.core.security import verify_password, verify_dummy_password, hash_password, create_access_token, decode_access_token
 from app.models import RateLimitHit
 from app.services.content import rate_limit_exceeded, record_rate_limit_hit, reset_rate_limit
+from app.schemas.responses import AdminMeResponse, LoginResponse, MessageResponse, MfaSetupResponse
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
@@ -42,7 +43,7 @@ def _email_delay_seconds(failures: int) -> float:
     return min(1.0, 0.05 * (2 ** min(failures - 5, 5)))
 
 
-@router.post("/login")
+@router.post("/login", response_model=LoginResponse, response_model_exclude_unset=True)
 def login(payload: LoginInput, request: Request, response: Response, db: Session = Depends(get_db)):
     client_ip = request.client.host if request.client else "unknown"
     def _hash(value: str) -> str:
@@ -101,7 +102,7 @@ def login(payload: LoginInput, request: Request, response: Response, db: Session
     return {"message": "Signed in successfully", "admin": {"id": admin.id, "email": admin.email}}
 
 
-@router.post("/logout")
+@router.post("/logout", response_model=MessageResponse, response_model_exclude_unset=True)
 def logout(request: Request, response: Response, db: Session = Depends(get_db)):
     # Invalidate the presented token server-side so a copied cookie dies too.
     token = request.cookies.get("portfolio_admin")
@@ -121,13 +122,13 @@ def logout(request: Request, response: Response, db: Session = Depends(get_db)):
     return {"message": "Signed out"}
 
 
-@router.get("/me")
+@router.get("/me", response_model=AdminMeResponse, response_model_exclude_unset=True)
 def me(admin: AdminUser = Depends(get_current_admin)):
     return {"id": admin.id, "email": admin.email, "last_login_at": admin.last_login_at,
             "mfa_enabled": bool(admin.mfa_enabled)}
 
 
-@router.post("/change-password")
+@router.post("/change-password", response_model=MessageResponse, response_model_exclude_unset=True)
 def change_password(payload: PasswordChangeInput, request: Request, db: Session = Depends(get_db), admin: AdminUser = Depends(get_current_admin)):
     key = hmac.new(settings.secret_key.encode(), f"pw:{admin.id}".encode(), hashlib.sha256).hexdigest()
     if rate_limit_exceeded(db, "change_password", key, limit=5, window_seconds=900):
@@ -150,7 +151,7 @@ class MfaDisableInput(BaseModel):
     code: str = Field(min_length=6, max_length=12)
 
 
-@router.post("/mfa/setup")
+@router.post("/mfa/setup", response_model=MfaSetupResponse, response_model_exclude_unset=True)
 def mfa_setup(db: Session = Depends(get_db), admin: AdminUser = Depends(get_current_admin)):
     """Generate a pending TOTP secret; MFA activates only after /mfa/enable verifies a code."""
     from app.core.mfa import encrypt_secret, generate_secret, provisioning_uri
@@ -164,7 +165,7 @@ def mfa_setup(db: Session = Depends(get_db), admin: AdminUser = Depends(get_curr
             "message": "Add this secret to your authenticator app, then confirm with a code."}
 
 
-@router.post("/mfa/enable")
+@router.post("/mfa/enable", response_model=MessageResponse, response_model_exclude_unset=True)
 def mfa_enable(payload: MfaCodeInput, db: Session = Depends(get_db),
                admin: AdminUser = Depends(get_current_admin)):
     from app.core.mfa import decrypt_secret, verify_totp_step
@@ -184,7 +185,7 @@ def mfa_enable(payload: MfaCodeInput, db: Session = Depends(get_db),
     return {"message": "MFA enabled. Sign in again with your authenticator code."}
 
 
-@router.post("/mfa/disable")
+@router.post("/mfa/disable", response_model=MessageResponse, response_model_exclude_unset=True)
 def mfa_disable(payload: MfaDisableInput, db: Session = Depends(get_db),
                 admin: AdminUser = Depends(get_current_admin)):
     from app.core.mfa import decrypt_secret, verify_totp_step

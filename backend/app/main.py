@@ -16,6 +16,7 @@ from app.models import AdminUser, Project, ResearchItem, Article, CustomPage, We
 from app.services.content import published
 from sqlalchemy.orm import Session
 from app.core.security import hash_password
+from app.schemas.responses import HealthResponse, RootResponse
 from xml.sax.saxutils import escape
 from urllib.parse import quote
 
@@ -211,7 +212,7 @@ def articles_feed(db: Session = Depends(get_db)):
     return Response(content=xml, media_type="application/rss+xml")
 
 
-@app.get("/health", tags=["System"])
+@app.get("/health", tags=["System"], response_model=HealthResponse, response_model_exclude_unset=True)
 def health():
     required_tables = {"admin_users", "projects", "custom_pages", "rate_limit_hits"}
     try:
@@ -226,6 +227,6 @@ def health():
         return JSONResponse(status_code=503, content={"status": "error"})
 
 
-@app.get("/", tags=["System"])
+@app.get("/", tags=["System"], response_model=RootResponse, response_model_exclude_unset=True)
 def root():
     return {"name": settings.app_name, "health": "/health"}

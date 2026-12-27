@@ -1,6 +1,8 @@
-import { FormEvent, useEffect, useState } from 'react'
+import { FormEvent, useEffect, useRef, useState } from 'react'
 import { Save, UserRound, ImagePlus } from 'lucide-react'
-import { api, type PageResult } from '../api/client'
+import { api } from '../api/client'
+import type { MediaPageResponse, MediaRecordResponse, ProfileInput, ProfileResponse } from '../api/generated'
+import { queryKeys, useApiQuery } from '../api/query'
 
 const textFields = [
   ['display_name', 'Display name', 'text'], ['display_name_ar', 'Display name (Arabic)', 'text'],
@@ -12,8 +14,8 @@ const textFields = [
 ] as const
 
 type ProfileForm = Record<string, string | number | null>
-type MediaOption = { id: number; filename: string; mime_type: string }
-type ProfileApiResponse = { display_name?: string; display_name_ar?: string; professional_title?: string; professional_title_ar?: string; headline?: string; headline_ar?: string; bio?: string; bio_ar?: string; about?: string; about_ar?: string; professional_summary?: string; professional_summary_ar?: string; location?: string; location_ar?: string; email?: string; phone?: string; avatar_media_id?: number | null; cv_media_id?: number | null; interests?: string[]; interests_ar?: string[]; career_goals?: string[]; career_goals_ar?: string[]; social_links?: Array<{ label?: string; platform?: string; url: string }>; homepage_sections?: Record<string, boolean> }
+type MediaOption = MediaRecordResponse
+type ProfileApiResponse = ProfileResponse
 
 const profilePayloadKeys = [
   'display_name', 'display_name_ar', 'professional_title', 'professional_title_ar', 'headline', 'headline_ar',
@@ -23,23 +25,24 @@ const profilePayloadKeys = [
 
 export default function ProfilePage() {
   const [form, setForm] = useState<ProfileForm>({})
-  const [media, setMedia] = useState<MediaOption[]>([])
-  const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
+  const profileQuery = useApiQuery<ProfileApiResponse>(queryKeys.admin('profile'), '/admin/profile', { staleTime: 15_000 })
+  const mediaQuery = useApiQuery<MediaPageResponse>(queryKeys.admin('media', { page_size: 200 }), '/admin/media', { params: { page_size: 200 }, staleTime: 15_000 })
+  const media = mediaQuery.data?.items || []
+  const loading = profileQuery.isPending || mediaQuery.isPending
+  const initialized = useRef(false)
   useEffect(() => {
-    Promise.allSettled([api.get<ProfileApiResponse>('/admin/profile'), api.get<PageResult<MediaOption>>('/admin/media?page_size=200')]).then(([profileResult, mediaResult]) => {
-      if (profileResult.status === 'fulfilled') {
-        const profile = profileResult.value.data
-        setForm({ ...profile, interests: (profile.interests || []).join(', '), interests_ar: (profile.interests_ar || []).join(', '), career_goals: (profile.career_goals || []).join(', '), career_goals_ar: (profile.career_goals_ar || []).join(', '), social_links: JSON.stringify(profile.social_links || [], null, 2), homepage_sections: JSON.stringify(profile.homepage_sections || {}, null, 2) } as ProfileForm)
-      } else {
-        setError(profileResult.reason instanceof Error ? profileResult.reason.message : 'Unable to load profile data.')
-      }
-      if (mediaResult.status === 'fulfilled') setMedia(mediaResult.value.data.items || [])
-      else setError(current => current || (mediaResult.reason instanceof Error ? mediaResult.reason.message : 'Unable to load media library.'))
-    }).finally(() => setLoading(false))
-  }, [])
+    if (!profileQuery.data || initialized.current) return
+    initialized.current = true
+    const profile = profileQuery.data
+    setForm({ ...profile, interests: (profile.interests || []).join(', '), interests_ar: (profile.interests_ar || []).join(', '), career_goals: (profile.career_goals || []).join(', '), career_goals_ar: (profile.career_goals_ar || []).join(', '), social_links: JSON.stringify(profile.social_links || [], null, 2), homepage_sections: JSON.stringify(profile.homepage_sections || {}, null, 2) } as unknown as ProfileForm)
+  }, [profileQuery.data])
+  useEffect(() => {
+    const queryError = profileQuery.error || mediaQuery.error
+    if (queryError) setError(current => current || queryError.message)
+  }, [mediaQuery.error, profileQuery.error])
   const update = (key: string, value: string | number | null) => setForm(f => ({ ...f, [key]: value }))
   const save = async (event: FormEvent) => {
     event.preventDefault(); setSaving(true); setError(''); setMessage('')
@@ -49,7 +52,7 @@ export default function ProfilePage() {
       payload.social_links = JSON.parse(String(payload.social_links || '[]'))
       payload.homepage_sections = JSON.parse(String(payload.homepage_sections || '{}'))
       for (const key of ['avatar_media_id', 'cv_media_id']) payload[key] = payload[key] ? Number(payload[key]) : null
-      await api.put('/admin/profile', payload); setMessage('Profile updated. Changes are now available to the public website.')
+      await api.put<ProfileResponse>('/admin/profile', payload as ProfileInput); setMessage('Profile updated. Changes are now available to the public website.')
     } catch (err) { setError(err instanceof Error ? err.message : 'Unable to save profile') } finally { setSaving(false) }
   }
   if (loading) return <div className="table-loading"><span className="spinner" /> Loading profile…</div>

@@ -1,4 +1,6 @@
 import axios from 'axios'
+import { QueryClient } from '@tanstack/react-query'
+import type { ContentRecordResponse } from './generated'
 
 export type FieldErrors = Record<string, string>
 
@@ -53,8 +55,30 @@ export const api = axios.create({
   timeout: 15000,
 })
 
+export const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      staleTime: 30_000,
+      gcTime: 5 * 60_000,
+      refetchOnWindowFocus: false,
+      retry: (failureCount, error) => {
+        if (error instanceof ApiError && error.status && error.status < 500) return false
+        return failureCount < 2
+      },
+    },
+    mutations: { retry: false },
+  },
+})
+
 api.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    const method = response.config.method?.toLowerCase()
+    const url = response.config.url || ''
+    if (method && method !== 'get' && !url.startsWith('/public/agent/')) {
+      void queryClient.invalidateQueries({ queryKey: ['api'] })
+    }
+    return response
+  },
   (error) => {
     const status = error?.response?.status as number | undefined
     const detail = error?.response?.data?.detail
@@ -86,9 +110,8 @@ export const mediaUrl = (url?: string | null) => {
   return url.startsWith('/') ? url : `/${url}`
 }
 
-export type PageResult<T> = { items: T[]; total: number; page: number; page_size: number; categories?: string[] }
-export type ContentItem = { id: number; title?: string; title_ar?: string; name?: string; role?: string; status?: string; created_at?: string; category?: string; [key: string]: unknown }
-export type PublicItem = {
+export type ContentItem = ContentRecordResponse & { id: number }
+export type PublicItem = ContentRecordResponse & {
   id: number
   slug: string
   title?: string

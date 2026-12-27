@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useState } from 'react'
 import { ArrowLeft, ArrowUpRight, CalendarDays, Clock3, Download, ExternalLink, Layers3, Printer } from 'lucide-react'
 import { Link, useParams } from 'react-router-dom'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import rehypeHighlight from 'rehype-highlight'
-import { api, ApiError, mediaUrl, type PublicItem, safeHref } from '../../api/client'
+import { mediaUrl, type PublicItem, safeHref } from '../../api/client'
+import { queryKeys, useApiQuery } from '../../api/query'
 import { localized, useSite } from '../../site/SiteContext'
 import { useSeo } from '../../hooks/useSeo'
 
@@ -29,14 +29,10 @@ export default function PublicDetail({ kind }: { kind: Kind }) {
   const { slug = '' } = useParams()
   const { language, pathFor } = useSite()
   const ar = language === 'ar'
-  const [item, setItem] = useState<DetailItem | null>(null)
-  const [error, setError] = useState<ApiError | null>(null)
-  const load = useCallback(async () => {
-    setItem(null); setError(null)
-    try { const { data } = await api.get<DetailItem>(`/public/${kind}/${encodeURIComponent(slug)}`); setItem(data) }
-    catch (err) { setError(err instanceof ApiError ? err : new ApiError(err instanceof Error ? err.message : 'Request failed')) }
-  }, [kind, slug])
-  useEffect(() => { void load() }, [load])
+  const detailQuery = useApiQuery<DetailItem>(queryKeys.publicDetail(kind, slug), `/public/${kind}/${encodeURIComponent(slug)}`)
+  const item = detailQuery.data || null
+  const error = detailQuery.error
+  const load = () => detailQuery.refetch()
   useSeo({ title: item ? (item.seo_title || localized(item, 'title', language)) : '', description: item ? (item.seo_description || localized(item, kind === 'research' ? 'abstract' : 'excerpt', language)) : '', image: item?.social_image || item?.cover_media || '', type: kind === 'articles' ? 'article' : 'website', structuredData: item ? { '@context': 'https://schema.org', '@type': kind === 'articles' ? 'Article' : kind === 'research' ? 'ScholarlyArticle' : 'CreativeWork', headline: localized(item as Record<string, unknown>, 'title', language), description: localized(item as Record<string, unknown>, kind === 'research' ? 'abstract' : 'excerpt', language), image: item.cover_media || undefined, datePublished: item.published_at || item.publication_date || undefined, author: item.author ? { '@type': 'Person', name: item.author } : undefined } : null })
 
   if (error) {

@@ -1,68 +1,59 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useState } from 'react'
 import { api } from '../api/client'
+import type { AgentLeadPageResponse, AgentLeadRecord, AgentMessageRecord, AgentSessionsResponse, AgentSessionSummary, AgentTranscriptResponse, AgentTransitionResponse } from '../api/generated'
+import { queryKeys, useApiQuery } from '../api/query'
 
-type Lead = { id: number; session_id: number; name: string; contact: string; request_type: string;
-  description: string; timeline: string; priority: string; fit: string; seriousness: string;
-  status: string; draft_reply: string; created_at?: string }
-type Msg = { id: number; role: string; content: string; channel: string; created_at?: string }
-type Session = { id: number; language: string; mode: string; created_at?: string; updated_at?: string;
-  unread_count: number; last_message: Msg | null }
+type Lead = AgentLeadRecord & { session_id: number }
+type Msg = AgentMessageRecord
+type Session = AgentSessionSummary
 
 const STATUSES = ['new', 'reviewing', 'waiting_client', 'accepted', 'rejected', 'deferred']
 
 export default function AgentPage() {
-  const [leads, setLeads] = useState<Lead[]>([])
-  const [sessions, setSessions] = useState<Session[]>([])
   const [drafts, setDrafts] = useState<Record<number, string>>({})
   const [selected, setSelected] = useState<number | null>(null)
-  const [transcript, setTranscript] = useState<Msg[]>([])
   const [error, setError] = useState('')
   const [leadPage, setLeadPage] = useState(1)
-  const [leadTotal, setLeadTotal] = useState(0)
   const leadPageSize = 20
 
-  const load = useCallback(async () => {
-    try {
-      const [l, s] = await Promise.all([api.get('/admin/agent/leads', { params: { page: leadPage, page_size: leadPageSize } }), api.get('/admin/agent/sessions')])
-      setLeads(l.data.items || []); setLeadTotal(l.data.total || 0); setSessions(s.data.items || [])
-    } catch { setError('Could not load agent data.') }
-  }, [leadPage])
-  useEffect(() => { void load() }, [load])
-
+  const leadsQuery = useApiQuery<AgentLeadPageResponse>(queryKeys.agentLeads(leadPage), '/admin/agent/leads', { params: { page: leadPage, page_size: leadPageSize }, staleTime: 10_000, placeholderData: previous => previous })
+  const sessionsQuery = useApiQuery<AgentSessionsResponse>(queryKeys.agentSessions, '/admin/agent/sessions', { staleTime: 10_000 })
+  const transcriptQuery = useApiQuery<AgentTranscriptResponse>(queryKeys.agentTranscript(selected), selected ? `/admin/agent/sessions/${selected}/messages` : '/admin/agent/sessions/0/messages', { enabled: selected !== null, staleTime: 5_000 })
+  const leads = (leadsQuery.data?.items || []) as Lead[]
+  const leadTotal = leadsQuery.data?.total || 0
+  const sessions = sessionsQuery.data?.items || []
+  const transcript = transcriptQuery.data?.items || []
+  const load = () => Promise.all([leadsQuery.refetch(), sessionsQuery.refetch(), ...(selected !== null ? [transcriptQuery.refetch()] : [])])
   const act = async (label: string, fn: () => Promise<unknown>) => {
     setError('')
     try { await fn(); await load() }
     catch (e) { setError(`${label} failed: ${e instanceof Error ? e.message : 'unknown error'}`) }
   }
 
-  const openTranscript = (sessionId: number) => act('Load conversation', async () => {
-    const { data } = await api.get(`/admin/agent/sessions/${sessionId}/messages`)
-    setSelected(sessionId)
-    setTranscript(data.items || [])
-  })
+  const openTranscript = async (sessionId: number) => { setSelected(sessionId) }
 
   const setStatus = (lead: Lead, status: string) =>
-    act('Update lead status', () => api.patch(`/admin/agent/leads/${lead.id}`, { status }))
+    act('Update lead status', () => api.patch<AgentLeadRecord>(`/admin/agent/leads/${lead.id}`, { status }))
   const takeover = (sessionId: number) =>
     act('Take over', async () => {
-      await api.post(`/admin/agent/sessions/${sessionId}/takeover`)
+      await api.post<AgentTransitionResponse>(`/admin/agent/sessions/${sessionId}/takeover`)
       await openTranscript(sessionId)
     })
   const release = (sessionId: number) =>
     act('Release to agent', async () => {
-      await api.post(`/admin/agent/sessions/${sessionId}/release`)
+      await api.post<AgentTransitionResponse>(`/admin/agent/sessions/${sessionId}/release`)
       if (selected === sessionId) await openTranscript(sessionId)
     })
   const close = (sessionId: number) =>
     act('Close conversation', async () => {
-      await api.post(`/admin/agent/sessions/${sessionId}/close`)
+      await api.post<AgentTransitionResponse>(`/admin/agent/sessions/${sessionId}/close`)
       if (selected === sessionId) await openTranscript(sessionId)
     })
   const sendReply = (sessionId: number) => {
     const content = (drafts[sessionId] || '').trim()
     if (!content) return
     void act('Send reply', async () => {
-      await api.post(`/admin/agent/sessions/${sessionId}/reply`, { content })
+      await api.post<AgentTransitionResponse>(`/admin/agent/sessions/${sessionId}/reply`, { content })
       setDrafts(d => ({ ...d, [sessionId]: '' }))
       await openTranscript(sessionId)
     })
@@ -71,7 +62,7 @@ export default function AgentPage() {
   return <div>
     <h1>Profile agent</h1>
     <p className="muted">Classified requests recorded by the AI assistant. It never promises a price, date, or acceptance — the final decision is yours.</p>
-    {error && <p role="alert">{error}</p>}
+    {(error || leadsQuery.error || sessionsQuery.error || transcriptQuery.error) && <p role="alert">{error || 'Could not load agent data.'}</p>}
     <h2>Leads ({leadTotal})</h2>
     {leads.length === 0 && <p className="muted">No leads yet.</p>}
     {leads.map(lead => <article key={lead.id} className="agent-lead-card">
@@ -89,7 +80,7 @@ export default function AgentPage() {
     <h2>Recent sessions</h2>
     {sessions.map(s => <div key={s.id} className="agent-session-row">
       <span>#{s.id} · {s.language} · {s.mode}
-        {s.unread_count > 0 && <strong> · {s.unread_count} unread</strong>}
+        {(s.unread_count || 0) > 0 && <strong> · {s.unread_count} unread</strong>}
         {s.last_message && <span className="muted"> — {s.last_message.role}: {s.last_message.content.slice(0, 80)}</span>}
       </span>
       <button type="button" onClick={() => void openTranscript(s.id)}>Read</button>

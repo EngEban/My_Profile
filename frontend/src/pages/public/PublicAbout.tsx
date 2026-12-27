@@ -1,33 +1,27 @@
-import { useEffect, useState } from 'react'
 import { ArrowUpRight, Award, BriefcaseBusiness, Download, GraduationCap } from 'lucide-react'
-import { api, mediaUrl, type PageResult, type PublicItem, safeHref } from '../../api/client'
+import { mediaUrl, type PublicItem, safeHref } from '../../api/client'
+import type { ProfileResponse, PublicPageResponse } from '../../api/generated'
+import { queryKeys, useApiQuery } from '../../api/query'
 import { localized, useSite } from '../../site/SiteContext'
 import { useSeo } from '../../hooks/useSeo'
 
-type Profile = { display_name?: string; display_name_ar?: string; professional_title?: string; professional_title_ar?: string; location?: string; location_ar?: string; email?: string; phone?: string; avatar?: string; cv?: string; interests?: string[]; interests_ar?: string[]; social_links?: Array<{ label?: string; platform?: string; url: string }> }
+type Profile = ProfileResponse
 
 export default function PublicAbout() {
   const { language } = useSite(); const ar = language === 'ar'
-  const [profile, setProfile] = useState<Profile>({})
-  const [experience, setExperience] = useState<PublicItem[]>([])
-  const [education, setEducation] = useState<PublicItem[]>([])
-  const [certs, setCerts] = useState<PublicItem[]>([])
-  const [errors, setErrors] = useState<string[]>([])
-  const [loading, setLoading] = useState(true)
+  const profileQuery = useApiQuery<Profile>(queryKeys.publicProfile, '/public/profile')
+  const experienceQuery = useApiQuery<PublicPageResponse>(queryKeys.publicList('experiences', { page: 1, page_size: 50 }), '/public/experiences', { params: { page: 1, page_size: 50 } })
+  const educationQuery = useApiQuery<PublicPageResponse>(queryKeys.publicList('education', { page: 1, page_size: 50 }), '/public/education', { params: { page: 1, page_size: 50 } })
+  const certsQuery = useApiQuery<PublicPageResponse>(queryKeys.publicList('certifications', { page: 1, page_size: 50 }), '/public/certifications', { params: { page: 1, page_size: 50 } })
+  const profile = profileQuery.data || {}
+  const experience = (experienceQuery.data?.items || []) as PublicItem[]
+  const education = (educationQuery.data?.items || []) as PublicItem[]
+  const certs = (certsQuery.data?.items || []) as PublicItem[]
+  const queries = [profileQuery, experienceQuery, educationQuery, certsQuery]
+  const errors = queries.flatMap(query => query.error ? [query.error.message] : [])
+  const loading = queries.some(query => query.isPending)
+  const load = () => Promise.all(queries.map(query => query.refetch()))
   useSeo({ title: ar ? 'من أنا' : 'About', description: localized(profile as Record<string, unknown>, 'about', language) || localized(profile as Record<string, unknown>, 'bio', language) })
-  const load = async () => {
-    setLoading(true); setErrors([])
-    const jobs = [
-      api.get<Profile>('/public/profile').then(({ data }) => setProfile(data)),
-      api.get<PageResult<PublicItem>>('/public/experiences', { params: { page: 1, page_size: 50 } }).then(({ data }) => setExperience(data.items || [])),
-      api.get<PageResult<PublicItem>>('/public/education', { params: { page: 1, page_size: 50 } }).then(({ data }) => setEducation(data.items || [])),
-      api.get<PageResult<PublicItem>>('/public/certifications', { params: { page: 1, page_size: 50 } }).then(({ data }) => setCerts(data.items || [])),
-    ]
-    const results = await Promise.allSettled(jobs)
-    setErrors(results.filter(result => result.status === 'rejected').map(result => result.reason instanceof Error ? result.reason.message : 'A section could not be loaded.'))
-    setLoading(false)
-  }
-  useEffect(() => { void load() }, [])
   const interests = ar && profile.interests_ar?.length ? profile.interests_ar : profile.interests || []
   const profileName = localized(profile as Record<string, unknown>, 'display_name', language)
   const title = localized(profile as Record<string, unknown>, 'professional_title', language)

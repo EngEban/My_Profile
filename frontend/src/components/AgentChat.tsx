@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { MessageCircle, Mic, Send, Square, Volume2, X } from 'lucide-react'
+import { useMutation } from '@tanstack/react-query'
 import { api, ApiError } from '../api/client'
+import type { AgentMessageResponse, AgentPollResponse, AgentSessionResponse, MessageInput, SessionInput } from '../api/generated'
 import '../styles/agent.css'
 
 type Msg = { id?: number; role: 'visitor' | 'agent' | 'owner'; content: string }
@@ -40,6 +42,8 @@ export default function AgentChat({ language }: { language: 'ar' | 'en' }) {
   const lastIdRef = useRef(0)
   const idleRef = useRef(0)
   const pendingRef = useRef<{ content: string; clientMessageId: string } | null>(null)
+  const sessionMutation = useMutation({ mutationFn: async () => (await api.post<AgentSessionResponse>('/public/agent/session', { language } satisfies SessionInput)).data })
+  const messageMutation = useMutation({ mutationFn: async (payload: MessageInput) => (await api.post<AgentMessageResponse>('/public/agent/message', payload, { timeout: 15000 })).data })
 
   useEffect(() => { logRef.current?.scrollTo({ top: logRef.current.scrollHeight }) }, [messages, open])
 
@@ -53,17 +57,17 @@ export default function AgentChat({ language }: { language: 'ar' | 'en' }) {
   }, [])
 
   const startSession = useCallback(async () => {
-    const { data } = await api.post('/public/agent/session', { language })
+    const data = await sessionMutation.mutateAsync()
     remember(data.session_token)
     lastIdRef.current = data.greeting_message_id || 0
     setMessages([{ id: data.greeting_message_id, role: 'agent', content: data.greeting }])
     setSuggestions(data.suggestions || [])
     setLlmEnabled(Boolean(data.llm_enabled))
     return data.session_token as string
-  }, [language, remember])
+  }, [remember, sessionMutation])
 
   const poll = useCallback(async (sessionToken: string, afterId: number) => {
-    const { data } = await api.get('/public/agent/messages', {
+    const { data } = await api.get<AgentPollResponse>('/public/agent/messages', {
       params: { after_id: afterId },
       headers: { 'X-Agent-Session': sessionToken },
     })
@@ -72,7 +76,7 @@ export default function AgentChat({ language }: { language: 'ar' | 'en' }) {
       lastIdRef.current = Math.max(lastIdRef.current, ...items.map(m => m.id || 0))
       setMessages(m => mergeMessages(m, items))
     }
-    return data as { mode: string; items: Msg[] }
+    return data
   }, [])
 
   const ensureSession = useCallback(async () => {
@@ -160,9 +164,7 @@ export default function AgentChat({ language }: { language: 'ar' | 'en' }) {
       : (window.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`)
     pendingRef.current = { content, clientMessageId }
     const attempt = async (sessionToken: string) =>
-      (await api.post('/public/agent/message',
-        { session_token: sessionToken, content, channel, client_message_id: clientMessageId },
-        { timeout: 15000 })).data
+      messageMutation.mutateAsync({ session_token: sessionToken, content, channel, client_message_id: clientMessageId })
     try {
       let data
       try {
@@ -179,7 +181,7 @@ export default function AgentChat({ language }: { language: 'ar' | 'en' }) {
       setMessages(m => mergeMessages(
         m.filter(x => x.id || x.content !== content || x.role !== 'visitor'),
         [{ id: data.visitor_message_id, role: 'visitor', content },
-         ...(data.reply ? [{ id: data.reply_message_id, role: 'agent' as const, content: data.reply }] : [])],
+         ...(data.reply ? [{ id: data.reply_message_id ?? undefined, role: 'agent' as const, content: data.reply }] : [])],
       ))
       idleRef.current = 0
       pendingRef.current = null

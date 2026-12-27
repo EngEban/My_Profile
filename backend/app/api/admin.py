@@ -10,6 +10,7 @@ from app.models import (AdminUser, Project, ResearchItem, Article, Skill, Experi
 from app.schemas.content import (ProjectInput, ResearchInput, ArticleInput, SkillInput, ExperienceInput,
                                  EducationInput, CertificationInput, ProfileInput, CustomPageInput)
 from app.services.content import serialize, serialize_many, list_query, create_record, update_record, delete_record, log_activity, not_deleted, published
+from app.schemas.responses import ActivityPageResponse, AdminPageResponse, ContentRecordResponse, DashboardResponse, MediaPageResponse, MessageResponse, ProfileResponse, RevisionPageResponse, SettingsResponse
 
 router = APIRouter(prefix="/admin", tags=["Admin CMS"], dependencies=[Depends(get_current_admin)])
 
@@ -67,7 +68,7 @@ def _delete(db, model, record_id, name):
     return {"message": f"{name} deleted"}
 
 
-@router.get("/dashboard")
+@router.get("/dashboard", response_model=DashboardResponse, response_model_exclude_unset=True)
 def dashboard(db: Session = Depends(get_db)):
     def _count(model, *filters):
         query = not_deleted(db.query(func.count(model.id)), model)
@@ -136,7 +137,7 @@ def dashboard(db: Session = Depends(get_db)):
     }
 
 
-@router.get("/profile")
+@router.get("/profile", response_model=ProfileResponse, response_model_exclude_unset=True)
 def get_profile(db: Session = Depends(get_db)):
     profile = db.query(Profile).first()
     if not profile:
@@ -147,7 +148,7 @@ def get_profile(db: Session = Depends(get_db)):
     return serialize(profile, db)
 
 
-@router.put("/profile")
+@router.put("/profile", response_model=ProfileResponse, response_model_exclude_unset=True)
 def update_profile(payload: ProfileInput, db: Session = Depends(get_db), admin: AdminUser = Depends(get_current_admin)):
     profile = db.query(Profile).first()
     if not profile:
@@ -163,124 +164,124 @@ def update_profile(payload: ProfileInput, db: Session = Depends(get_db), admin: 
     return serialize(profile, db)
 
 
-@router.get("/projects")
+@router.get("/projects", response_model=AdminPageResponse, response_model_exclude_unset=True)
 def projects(search: str | None = Query(default=None, max_length=120), status: str | None = Query(default=None, pattern="^(draft|published|archived)$"), category: str | None = Query(default=None, max_length=120),
              page: int = Query(1, ge=1, le=1000), page_size: int = Query(20, ge=1, le=100), deleted: bool = Query(default=False), db: Session = Depends(get_db)):
     return _list(db, Project, search, status, category, page, page_size, deleted)
 
-@router.post("/projects", status_code=201)
+@router.post("/projects", status_code=201, response_model=ContentRecordResponse, response_model_exclude_unset=True)
 def create_project(payload: ProjectInput, db: Session = Depends(get_db)):
     return _create(db, Project, payload, "project")
 
-@router.put("/projects/{record_id}")
+@router.put("/projects/{record_id}", response_model=ContentRecordResponse, response_model_exclude_unset=True)
 def update_project(record_id: int, payload: ProjectInput, db: Session = Depends(get_db)):
     return _update(db, Project, record_id, payload, "project")
 
-@router.delete("/projects/{record_id}")
+@router.delete("/projects/{record_id}", response_model=MessageResponse, response_model_exclude_unset=True)
 def remove_project(record_id: int, db: Session = Depends(get_db)):
     return _delete(db, Project, record_id, "project")
 
 
-@router.get("/research")
+@router.get("/research", response_model=AdminPageResponse, response_model_exclude_unset=True)
 def research(search: str | None = Query(default=None, max_length=120), status: str | None = Query(default=None, pattern="^(draft|published|archived)$"), category: str | None = Query(default=None, max_length=120),
             page: int = Query(1, ge=1, le=1000), page_size: int = Query(20, ge=1, le=100), deleted: bool = Query(default=False), db: Session = Depends(get_db)):
     return _list(db, ResearchItem, search, status, category, page, page_size, deleted)
 
-@router.post("/research", status_code=201)
+@router.post("/research", status_code=201, response_model=ContentRecordResponse, response_model_exclude_unset=True)
 def create_research(payload: ResearchInput, db: Session = Depends(get_db)):
     return _create(db, ResearchItem, payload, "research")
 
-@router.put("/research/{record_id}")
+@router.put("/research/{record_id}", response_model=ContentRecordResponse, response_model_exclude_unset=True)
 def update_research(record_id: int, payload: ResearchInput, db: Session = Depends(get_db)):
     return _update(db, ResearchItem, record_id, payload, "research")
 
-@router.delete("/research/{record_id}")
+@router.delete("/research/{record_id}", response_model=MessageResponse, response_model_exclude_unset=True)
 def remove_research(record_id: int, db: Session = Depends(get_db)):
     return _delete(db, ResearchItem, record_id, "research")
 
 
-@router.get("/articles")
+@router.get("/articles", response_model=AdminPageResponse, response_model_exclude_unset=True)
 def articles(search: str | None = Query(default=None, max_length=120), status: str | None = Query(default=None, pattern="^(draft|published|archived)$"), category: str | None = Query(default=None, max_length=120),
             page: int = Query(1, ge=1, le=1000), page_size: int = Query(20, ge=1, le=100), deleted: bool = Query(default=False), db: Session = Depends(get_db)):
     return _list(db, Article, search, status, category, page, page_size, deleted)
 
-@router.post("/articles", status_code=201)
+@router.post("/articles", status_code=201, response_model=ContentRecordResponse, response_model_exclude_unset=True)
 def create_article(payload: ArticleInput, db: Session = Depends(get_db)):
     return _create(db, Article, payload, "article")
 
-@router.put("/articles/{record_id}")
+@router.put("/articles/{record_id}", response_model=ContentRecordResponse, response_model_exclude_unset=True)
 def update_article(record_id: int, payload: ArticleInput, db: Session = Depends(get_db)):
     return _update(db, Article, record_id, payload, "article")
 
-@router.delete("/articles/{record_id}")
+@router.delete("/articles/{record_id}", response_model=MessageResponse, response_model_exclude_unset=True)
 def remove_article(record_id: int, db: Session = Depends(get_db)):
     return _delete(db, Article, record_id, "article")
 
 
-@router.get("/skills")
+@router.get("/skills", response_model=AdminPageResponse, response_model_exclude_unset=True)
 def skills(search: str | None = Query(default=None, max_length=120), category: str | None = Query(default=None, max_length=120), page: int = Query(1, ge=1, le=1000), page_size: int = Query(100, ge=1, le=200), deleted: bool = Query(default=False), db: Session = Depends(get_db)):
     return _list(db, Skill, search, None, category, page, page_size, deleted)
 
-@router.post("/skills", status_code=201)
+@router.post("/skills", status_code=201, response_model=ContentRecordResponse, response_model_exclude_unset=True)
 def create_skill(payload: SkillInput, db: Session = Depends(get_db)):
     return _create(db, Skill, payload, "skill")
 
-@router.put("/skills/{record_id}")
+@router.put("/skills/{record_id}", response_model=ContentRecordResponse, response_model_exclude_unset=True)
 def update_skill(record_id: int, payload: SkillInput, db: Session = Depends(get_db)):
     return _update(db, Skill, record_id, payload, "skill")
 
-@router.delete("/skills/{record_id}")
+@router.delete("/skills/{record_id}", response_model=MessageResponse, response_model_exclude_unset=True)
 def remove_skill(record_id: int, db: Session = Depends(get_db)):
     return _delete(db, Skill, record_id, "skill")
 
 
-@router.get("/experiences")
+@router.get("/experiences", response_model=AdminPageResponse, response_model_exclude_unset=True)
 def experiences(search: str | None = Query(default=None, max_length=120), page: int = Query(1, ge=1, le=1000), page_size: int = Query(100, ge=1, le=200), deleted: bool = Query(default=False), db: Session = Depends(get_db)):
     return _list(db, Experience, search, None, None, page, page_size, deleted)
 
-@router.post("/experiences", status_code=201)
+@router.post("/experiences", status_code=201, response_model=ContentRecordResponse, response_model_exclude_unset=True)
 def create_experience(payload: ExperienceInput, db: Session = Depends(get_db)):
     return _create(db, Experience, payload, "experience")
 
-@router.put("/experiences/{record_id}")
+@router.put("/experiences/{record_id}", response_model=ContentRecordResponse, response_model_exclude_unset=True)
 def update_experience(record_id: int, payload: ExperienceInput, db: Session = Depends(get_db)):
     return _update(db, Experience, record_id, payload, "experience")
 
-@router.delete("/experiences/{record_id}")
+@router.delete("/experiences/{record_id}", response_model=MessageResponse, response_model_exclude_unset=True)
 def remove_experience(record_id: int, db: Session = Depends(get_db)):
     return _delete(db, Experience, record_id, "experience")
 
 
-@router.get("/education")
+@router.get("/education", response_model=AdminPageResponse, response_model_exclude_unset=True)
 def education(search: str | None = Query(default=None, max_length=120), page: int = Query(1, ge=1, le=1000), page_size: int = Query(100, ge=1, le=200), deleted: bool = Query(default=False), db: Session = Depends(get_db)):
     return _list(db, Education, search, None, None, page, page_size, deleted)
 
-@router.post("/education", status_code=201)
+@router.post("/education", status_code=201, response_model=ContentRecordResponse, response_model_exclude_unset=True)
 def create_education(payload: EducationInput, db: Session = Depends(get_db)):
     return _create(db, Education, payload, "education")
 
-@router.put("/education/{record_id}")
+@router.put("/education/{record_id}", response_model=ContentRecordResponse, response_model_exclude_unset=True)
 def update_education(record_id: int, payload: EducationInput, db: Session = Depends(get_db)):
     return _update(db, Education, record_id, payload, "education")
 
-@router.delete("/education/{record_id}")
+@router.delete("/education/{record_id}", response_model=MessageResponse, response_model_exclude_unset=True)
 def remove_education(record_id: int, db: Session = Depends(get_db)):
     return _delete(db, Education, record_id, "education")
 
 
-@router.get("/certifications")
+@router.get("/certifications", response_model=AdminPageResponse, response_model_exclude_unset=True)
 def certifications(search: str | None = Query(default=None, max_length=120), page: int = Query(1, ge=1, le=1000), page_size: int = Query(100, ge=1, le=200), deleted: bool = Query(default=False), db: Session = Depends(get_db)):
     return _list(db, Certification, search, None, None, page, page_size, deleted)
 
-@router.post("/certifications", status_code=201)
+@router.post("/certifications", status_code=201, response_model=ContentRecordResponse, response_model_exclude_unset=True)
 def create_certification(payload: CertificationInput, db: Session = Depends(get_db)):
     return _create(db, Certification, payload, "certification")
 
-@router.put("/certifications/{record_id}")
+@router.put("/certifications/{record_id}", response_model=ContentRecordResponse, response_model_exclude_unset=True)
 def update_certification(record_id: int, payload: CertificationInput, db: Session = Depends(get_db)):
     return _update(db, Certification, record_id, payload, "certification")
 
-@router.delete("/certifications/{record_id}")
+@router.delete("/certifications/{record_id}", response_model=MessageResponse, response_model_exclude_unset=True)
 def remove_certification(record_id: int, db: Session = Depends(get_db)):
     return _delete(db, Certification, record_id, "certification")
 
@@ -303,30 +304,30 @@ def _validate_custom_page_media(db: Session, payload: CustomPageInput) -> None:
         raise HTTPException(status_code=422, detail="Custom page image blocks and social images require image files")
 
 
-@router.get("/pages")
+@router.get("/pages", response_model=AdminPageResponse, response_model_exclude_unset=True)
 def pages(search: str | None = Query(default=None, max_length=120), status: str | None = None, page: int = Query(1, ge=1, le=1000), page_size: int = Query(20, ge=1, le=100), deleted: bool = Query(default=False), db: Session = Depends(get_db)):
     return _list(db, CustomPage, search, status, None, page, page_size, deleted)
 
-@router.post("/pages", status_code=201)
+@router.post("/pages", status_code=201, response_model=ContentRecordResponse, response_model_exclude_unset=True)
 def create_page(payload: CustomPageInput, db: Session = Depends(get_db)):
     _validate_custom_page_media(db, payload)
     return _create(db, CustomPage, payload, "page")
 
-@router.put("/pages/{record_id}")
+@router.put("/pages/{record_id}", response_model=ContentRecordResponse, response_model_exclude_unset=True)
 def update_page(record_id: int, payload: CustomPageInput, db: Session = Depends(get_db)):
     _validate_custom_page_media(db, payload)
     return _update(db, CustomPage, record_id, payload, "page")
 
-@router.delete("/pages/{record_id}")
+@router.delete("/pages/{record_id}", response_model=MessageResponse, response_model_exclude_unset=True)
 def remove_page(record_id: int, db: Session = Depends(get_db)):
     return _delete(db, CustomPage, record_id, "page")
 
 
-@router.get("/messages")
+@router.get("/messages", response_model=AdminPageResponse, response_model_exclude_unset=True)
 def messages(status: str | None = Query(default=None, pattern="^(unread|read|archived)$"), search: str | None = Query(default=None, max_length=120), page: int = Query(1, ge=1, le=1000), page_size: int = Query(30, ge=1, le=100), deleted: bool = Query(default=False), db: Session = Depends(get_db)):
     return _list(db, ContactMessage, search, status, None, page, page_size, deleted)
 
-@router.patch("/messages/{record_id}")
+@router.patch("/messages/{record_id}", response_model=ContentRecordResponse, response_model_exclude_unset=True)
 def update_message_status(record_id: int, status: str = Query(..., pattern="^(unread|read|archived)$"), db: Session = Depends(get_db)):
     message = db.get(ContactMessage, record_id)
     if not message or message.deleted_at is not None:
@@ -337,17 +338,17 @@ def update_message_status(record_id: int, status: str = Query(..., pattern="^(un
     db.refresh(message)
     return serialize(message, db, False)
 
-@router.delete("/messages/{record_id}")
+@router.delete("/messages/{record_id}", response_model=MessageResponse, response_model_exclude_unset=True)
 def remove_message(record_id: int, db: Session = Depends(get_db)):
     return _delete(db, ContactMessage, record_id, "message")
 
 
-@router.get("/media")
+@router.get("/media", response_model=MediaPageResponse, response_model_exclude_unset=True)
 def media(search: str | None = Query(default=None, max_length=120), page: int = Query(1, ge=1, le=1000), page_size: int = Query(60, ge=1, le=200), db: Session = Depends(get_db)):
     return _list(db, MediaAsset, search, None, None, page, page_size)
 
 
-@router.get("/settings")
+@router.get("/settings", response_model=SettingsResponse, response_model_exclude_unset=True)
 def get_settings(db: Session = Depends(get_db)):
     return {item.key: item.value for item in db.query(WebsiteSetting).all()}
 
@@ -379,7 +380,7 @@ class SettingsInput(BaseModel):
     general: GeneralSettings | None = None
     seo: SeoSettings | None = None
 
-@router.put("/settings")
+@router.put("/settings", response_model=SettingsResponse, response_model_exclude_unset=True)
 def update_settings(payload: SettingsInput, db: Session = Depends(get_db), admin: AdminUser = Depends(get_current_admin)):
     for key, value in payload.model_dump(exclude_unset=True).items():
         if value is None:
@@ -394,7 +395,7 @@ def update_settings(payload: SettingsInput, db: Session = Depends(get_db), admin
     return {item.key: item.value for item in db.query(WebsiteSetting).all()}
 
 
-@router.get("/activity")
+@router.get("/activity", response_model=ActivityPageResponse, response_model_exclude_unset=True)
 def activity(page: int = Query(1, ge=1, le=1000), page_size: int = Query(30, ge=1, le=100), db: Session = Depends(get_db)):
     query = db.query(ActivityLog).order_by(desc(ActivityLog.created_at))
     total = query.count()
@@ -416,7 +417,7 @@ _RESOURCE_MODELS = {
 _ENTITY_MODELS = {name: model for model, name in _RESOURCE_MODELS.values()}
 
 
-@router.post("/{resource}/{record_id}/restore")
+@router.post("/{resource}/{record_id}/restore", response_model=ContentRecordResponse, response_model_exclude_unset=True)
 def restore_deleted(resource: str, record_id: int, db: Session = Depends(get_db)):
     if resource == "revisions":  # generic route would otherwise shadow revision restore
         return restore_from_revision(record_id, db)
@@ -427,7 +428,7 @@ def restore_deleted(resource: str, record_id: int, db: Session = Depends(get_db)
     return serialize(_restore_record(db, model, record_id, name), db)
 
 
-@router.get("/revisions")
+@router.get("/revisions", response_model=RevisionPageResponse, response_model_exclude_unset=True)
 def list_revisions(entity_type: str = Query(..., max_length=80),
                    entity_id: int = Query(..., ge=1),
                    page: int = Query(1, ge=1, le=1000), page_size: int = Query(30, ge=1, le=100),
@@ -444,7 +445,7 @@ def list_revisions(entity_type: str = Query(..., max_length=80),
             "total": total, "page": page, "page_size": page_size}
 
 
-@router.post("/revisions/{revision_id}/restore")
+@router.post("/revisions/{revision_id}/restore", response_model=ContentRecordResponse, response_model_exclude_unset=True)
 def restore_from_revision(revision_id: int, db: Session = Depends(get_db)):
     revision = db.get(_ContentRevision, revision_id)
     if revision is None or revision.entity_type not in _ENTITY_MODELS:
