@@ -1,9 +1,12 @@
 import re
 import unicodedata
+from datetime import UTC
+
+from fastapi import HTTPException
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
-from fastapi import HTTPException
-from app.models import ActivityLog, MediaAsset, RateLimitHit, ContentRevision
+
+from app.models import ActivityLog, ContentRevision, MediaAsset, RateLimitHit
 
 
 def slugify(value: str) -> str:
@@ -116,7 +119,7 @@ def serialize(row, db: Session, include_media: bool = True, media_map: dict[int,
             data["gallery_media"] = []
         if row.__tablename__ == "custom_pages":
             blocks = data.get("blocks") or []
-            block_media_ids = {int(block.get("media_id")) for block in blocks if isinstance(block, dict) and str(block.get("media_id", "")).isdigit()}
+            block_media_ids = {int(str(block.get("media_id"))) for block in blocks if isinstance(block, dict) and str(block.get("media_id", "")).isdigit()}
             block_media_map = media_map or {}
             missing_ids = block_media_ids - set(block_media_map)
             if missing_ids:
@@ -224,13 +227,13 @@ def update_record(db: Session, model, record_id: int, payload: dict, entity_name
 
 def delete_record(db: Session, model, record_id: int, entity_name: str):
     """Soft-delete when the model supports it; a revision snapshot is kept either way."""
-    from datetime import datetime, timezone
+    from datetime import datetime
     row = db.get(model, record_id)
     if not row or getattr(row, "deleted_at", None) is not None:
         raise HTTPException(status_code=404, detail=f"{entity_name} not found")
     record_revision(db, row, entity_name, "before_delete")
     if hasattr(row, "deleted_at"):
-        row.deleted_at = datetime.now(timezone.utc)
+        row.deleted_at = datetime.now(UTC)
     else:
         db.delete(row)
     log_activity(db, "deleted", entity_name, record_id, f"Deleted {entity_name} #{record_id}")
@@ -281,8 +284,8 @@ def restore_revision(db: Session, model, revision, entity_name: str):
 
 
 def rate_limit_exceeded(db: Session, scope: str, key_hash: str, limit: int, window_seconds: int) -> bool:
-    from datetime import datetime, timedelta, timezone
-    cutoff = datetime.now(timezone.utc) - timedelta(seconds=window_seconds)
+    from datetime import datetime, timedelta
+    cutoff = datetime.now(UTC) - timedelta(seconds=window_seconds)
     count = db.query(RateLimitHit.id).filter(
         RateLimitHit.scope == scope, RateLimitHit.key_hash == key_hash, RateLimitHit.created_at >= cutoff
     ).count()
@@ -290,8 +293,8 @@ def rate_limit_exceeded(db: Session, scope: str, key_hash: str, limit: int, wind
 
 
 def record_rate_limit_hit(db: Session, scope: str, key_hash: str, window_seconds: int, *, commit: bool = True) -> None:
-    from datetime import datetime, timedelta, timezone
-    cutoff = datetime.now(timezone.utc) - timedelta(seconds=max(window_seconds * 2, 3600))
+    from datetime import datetime, timedelta
+    cutoff = datetime.now(UTC) - timedelta(seconds=max(window_seconds * 2, 3600))
     db.query(RateLimitHit).filter(RateLimitHit.created_at < cutoff).delete(synchronize_session=False)
     db.add(RateLimitHit(scope=scope, key_hash=key_hash))
     if commit:

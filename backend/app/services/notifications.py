@@ -1,3 +1,4 @@
+
 """Durable notification outbox.
 
 Public requests only enqueue rows in their own database transaction. A
@@ -8,10 +9,11 @@ atomic claim means multiple workers cannot send the same row twice.
 import logging
 import secrets
 import smtplib
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
+from typing import cast
 
-from sqlalchemy import or_, update
+from sqlalchemy import CursorResult, or_, update
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -34,7 +36,7 @@ def enqueue_notification(db: Session, kind: str, subject: str, body: str,
         kind=kind, recipient=settings.notify_email_to or "",
         subject=subject[:500], body=body, reply_to=reply_to,
         status="pending", attempts=0,
-        next_attempt_at=datetime.now(timezone.utc),
+        next_attempt_at=datetime.now(UTC),
     )
     db.add(row)
     db.flush()
@@ -64,7 +66,7 @@ def _send_email(recipient: str, subject: str, body: str,
     if reply_to:
         msg["Reply-To"] = reply_to
     msg.set_content(body)
-    with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=10) as smtp:
+    with smtplib.SMTP(settings.smtp_host or "localhost", settings.smtp_port, timeout=10) as smtp:
         if settings.smtp_use_tls:
             smtp.starttls()
         if settings.smtp_username and settings.smtp_password:
@@ -76,7 +78,7 @@ def _claim(db: Session, row_id: int, now: datetime) -> str | None:
     """Atomically claim one due row; only one worker can win."""
     token = secrets.token_hex(16)
     stale_before = now - timedelta(seconds=STALE_LOCK_SECONDS)
-    result = db.execute(
+    result = cast("CursorResult", db.execute(
         update(NotificationOutbox)
         .where(
             NotificationOutbox.id == row_id,
@@ -88,7 +90,7 @@ def _claim(db: Session, row_id: int, now: datetime) -> str | None:
             ),
         )
         .values(status="processing", locked_at=now, lock_token=token)
-    )
+    ))
     db.commit()
     return token if result.rowcount == 1 else None
 
@@ -96,7 +98,7 @@ def _claim(db: Session, row_id: int, now: datetime) -> str | None:
 def process_outbox_once(db: Session, limit: int = 10,
                         now: datetime | None = None) -> dict:
     """Send due outbox rows once. Safe to run from several workers."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     if not _configured():
         return {"attempted": 0, "sent": 0, "failed": 0}
     stale_before = now - timedelta(seconds=STALE_LOCK_SECONDS)

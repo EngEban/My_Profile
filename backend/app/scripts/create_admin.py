@@ -1,9 +1,11 @@
 import argparse
 from getpass import getpass
+
 from sqlalchemy import inspect
-from app.db.session import engine, SessionLocal
-from app.models import AdminUser
+
 from app.core.security import hash_password
+from app.db.session import SessionLocal, engine
+from app.models import AdminUser
 
 
 def main():

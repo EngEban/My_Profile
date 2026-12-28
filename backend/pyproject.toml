@@ -1,0 +1,48 @@
+# Quality-gate configuration for the backend (Task 19).
+# Ruff and mypy run in CI; fix findings instead of adding blanket ignores.
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+src = ["."]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF", "ISC", "BLE", "S110", "DTZ"]
+# E501: long lines are reviewed by hand; the codebase uses descriptive
+# Arabic/English strings that wrapping would make less readable.
+ignore = [
+    "E501",
+    # Arabic UI strings legitimately contain characters ruff flags as
+    # ambiguous with Latin look-alikes; they are reviewed content.
+    "RUF001",
+    "RUF003",
+]
+
+[tool.ruff.lint.flake8-bugbear]
+# FastAPI dependency injection and parameter declarations are the documented
+# idiom for this framework, not mutable-default bugs.
+extend-immutable-calls = [
+    "fastapi.Depends",
+    "fastapi.Query",
+    "fastapi.Header",
+    "fastapi.File",
+    "fastapi.Form",
+    "fastapi.Body",
+    "fastapi.Path",
+    "fastapi.Cookie",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests intentionally use broad asserts and exception checks.
+"tests/**" = ["B017", "S110"]
+# Alembic migrations are generated snapshots; keep them stable.
+"migrations/**" = ["I001", "UP017", "E501"]
+
+[tool.mypy]
+python_version = "3.12"
+files = "app"
+ignore_missing_imports = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+no_implicit_optional = true
+strict_optional = true

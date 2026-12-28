@@ -3,7 +3,7 @@ import json
 import threading
 import time
 from collections.abc import Generator
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -194,7 +194,7 @@ def test_stale_processing_is_reprocessed_without_duplicate_visitor(client_db):
         db.add(AgentMessage(
             session_id=session.id, role="visitor", content="Tell me about your services",
             client_message_id="stale-1", response_payload={"status": "processing"},
-            created_at=datetime.now(timezone.utc) - timedelta(seconds=61)))
+            created_at=datetime.now(UTC) - timedelta(seconds=61)))
         db.commit()
     response = _message(client, token, client_message_id="stale-1")
     retry = _message(client, token, client_message_id="stale-1")

@@ -26,6 +26,11 @@ jobs:
           cache-dependency-path: backend/requirements.lock.txt
       - name: Install backend dependencies
         run: python -m pip install -r backend/requirements-dev.txt
+      - name: Lint and type-check backend
+        working-directory: backend
+        run: |
+          python -m ruff check app tests migrations
+          python -m mypy app
       - name: Run backend tests with coverage
         working-directory: backend
         env:
@@ -61,7 +66,7 @@ jobs:
 
   postgres-migrations:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     services:
       postgres:
         image: postgres:16
@@ -83,7 +88,7 @@ jobs:
           cache-dependency-path: backend/requirements.lock.txt
       - name: Install backend dependencies
         run: python -m pip install -r backend/requirements-dev.txt
-      - name: Check migrations on PostgreSQL
+      - name: Migrations and full test suite on PostgreSQL
         working-directory: backend
         env:
           ENVIRONMENT: test
@@ -94,7 +99,7 @@ jobs:
           python -m alembic upgrade head
           python -m alembic downgrade base
           python -m alembic upgrade head
-          python -m pytest -q tests/test_health.py
+          python -m pytest -q
 
   frontend:
     runs-on: ubuntu-latest
@@ -186,3 +191,97 @@ jobs:
         run: docker build -t my-profile-backend:ci backend
       - name: Build frontend image
         run: docker build -t my-profile-frontend:ci frontend
+
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      # The stack runs over plain http://localhost, which production config
+      # validation rightly rejects (COOKIE_SECURE/PUBLIC_SITE_URL https).
+      ENVIRONMENT: development
+      POSTGRES_PASSWORD: ci-throwaway-postgres-password
+      SECRET_KEY: ci-throwaway-secret-key-not-used-for-deployment-123456789
+      CORS_ORIGINS: http://localhost:8080
+      PUBLIC_SITE_URL: http://localhost:8080
+      COOKIE_SECURE: "false"
+      ADMIN_EMAIL: admin@ci.example.com
+      ADMIN_PASSWORD: ci-throwaway-admin-password-123
+      AGENT_MESSAGE_IP_LIMIT: "2"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Start the full Compose stack
+        run: |
+          if ! docker compose up -d --build --wait --wait-timeout 300; then
+            docker compose ps -a
+            diag=$(docker compose logs --tail=60 backend db frontend 2>&1 | tail -c 3000 | tr '\n' ' ' | sed 's/%/%25/g' | cut -c1-3000)
+            echo "::error::compose stack failed to start. $diag"
+            exit 1
+          fi
+      - name: Check headers, feeds, agent session and spoofed forwarded IP
+        run: |
+          python3 - <<'PY'
+          import traceback
+          try:
+           import http.cookiejar, json, urllib.request, urllib.error
+           base = "http://localhost:8080"
+           jar = http.cookiejar.CookieJar()
+           opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+           def call(method, path, body=None, headers=None):
+               data = json.dumps(body).encode() if body is not None else None
+               req = urllib.request.Request(base + path, data=data, method=method,
+                   headers={"Content-Type": "application/json", **(headers or {})})
+               try:
+                   with opener.open(req, timeout=15) as resp:
+                       return resp.status, resp.headers, resp.read().decode()
+               except urllib.error.HTTPError as e:
+                   return e.code, e.headers, e.read().decode()
+           status, headers, _ = call("GET", "/en")
+           assert status == 200, status
+           policy = headers.get("Permissions-Policy", "")
+           assert "microphone=(self)" in policy, policy
+           assert headers.get("X-Content-Type-Options") == "nosniff"
+           assert headers.get("X-Frame-Options") == "DENY"
+           for path in ("/feed.xml", "/sitemap.xml"):
+               status, _, body = call("GET", path)
+               assert status == 200 and "<" in body, (path, status)
+           status, _, body = call("POST", "/api/v1/public/agent/session", {"language": "en"})
+           assert status == 200, (status, body)
+           token = json.loads(body)["session_token"]
+           # IP limit is 2: two messages pass, the third is limited even with
+           # a spoofed X-Forwarded-For, proving nginx overwrites it.
+           codes = []
+           for i, spoof in enumerate(("203.0.113.1", "203.0.113.2", "203.0.113.3")):
+               status, _, body = call("POST", "/api/v1/public/agent/message",
+                   {"session_token": token, "content": f"hello {i}", "client_message_id": f"ci-{i}"},
+                   {"X-Forwarded-For": spoof})
+               codes.append(status)
+           assert codes == [200, 200, 429], codes
+           # Seed one published project for the prerender detail check.
+           status, _, body = call("POST", "/api/v1/auth/login",
+               {"email": "admin@ci.example.com", "password": "ci-throwaway-admin-password-123"})
+           assert status == 200, (status, body)
+           status, _, body = call("POST", "/api/v1/admin/projects",
+               {"title": "CI Detail Project", "status": "published", "excerpt": "Prerender check"},
+               {"X-CSRF-Protection": "1"})
+           assert status == 201, (status, body)
+           print("compose checks passed")
+          except Exception:
+              diag = traceback.format_exc().replace('%', '%25').replace('\n', ' | ')[-2500:]
+              print(f'::error::compose checks failed. {diag}')
+              raise
+          PY
+      - name: Prerender detail pages into the running stack
+        run: |
+          PUBLIC_SITE_URL=http://localhost:8080 sh scripts/prerender-postdeploy.sh
+          curl -fsS http://localhost:8080/en/projects/ci-detail-project/ | grep -q "CI Detail Project"
+      - name: Print Compose logs on failure
+        if: failure()
+        run: docker compose logs --tail=200
+      - name: Stop the Compose stack
+        if: always()
+        run: docker compose down -v

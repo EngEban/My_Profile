@@ -4,7 +4,7 @@ import re
 
 def knowledge_answer(db, text: str, lang: str) -> str | None:
     """Answer from published content only; None when nothing matches."""
-    from app.models import Profile, Project, Skill, Experience
+    from app.models import Experience, Profile, Project, Skill
     low = (text or "").casefold()
     words = {w for w in re.findall(r"[\w\u0600-\u06FF]+", low) if len(w) > 2}
     if any(k in low for k in ("service", "خدمات", "مهارات", "skills", "تقنيات")):

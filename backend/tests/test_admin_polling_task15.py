@@ -19,7 +19,9 @@ def _db():
 
 def _session(db, token):
     row = AgentSession(token_hash=token, language="en", mode="agent")
-    db.add(row); db.flush(); return row
+    db.add(row)
+    db.flush()
+    return row
 
 
 def test_sessions_ordered_by_latest_message_paginated_and_one_query():
@@ -29,7 +31,8 @@ def test_sessions_ordered_by_latest_message_paginated_and_one_query():
         AgentMessage(session_id=first.id, role="visitor", content="old"),
         AgentMessage(session_id=second.id, role="visitor", content="newer"),
         AgentMessage(session_id=first.id, role="visitor", content="newest"),
-    ]); db.commit()
+    ])
+    db.commit()
     statements = []
     event.listen(engine, "before_cursor_execute", lambda *args: statements.append(args[2]))
     result = agent_admin.list_sessions(db, page=1, page_size=1)
@@ -41,9 +44,11 @@ def test_sessions_ordered_by_latest_message_paginated_and_one_query():
 
 
 def test_transcript_can_poll_without_marking_read():
-    _, db = _db(); session = _session(db, "c" * 64)
+    _, db = _db()
+    session = _session(db, "c" * 64)
     msg = AgentMessage(session_id=session.id, role="visitor", content="hello")
-    db.add(msg); db.commit()
+    db.add(msg)
+    db.commit()
     page = agent_admin.session_messages(db, session.id, 0, 1, mark_read=False)
     assert page["items"][0]["content"] == "hello"
     assert not db.get(AgentSession, session.id).owner_last_read_message_id

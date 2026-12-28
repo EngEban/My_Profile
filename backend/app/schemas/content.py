@@ -1,8 +1,8 @@
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
-from datetime import date, datetime
+from datetime import date
 from typing import Any
 from urllib.parse import urlparse
 
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
 SAFE_URL_SCHEMES = {"http", "https", "mailto", "tel"}
 

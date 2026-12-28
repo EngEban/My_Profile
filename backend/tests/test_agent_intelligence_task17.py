@@ -2,9 +2,9 @@ import json
 import logging
 import uuid
 
+from app import models  # noqa: F401
 from app.db.base import Base
 from app.db.session import SessionLocal, engine
-from app import models  # noqa: F401
 from app.models import AgentLead, AgentSession
 
 Base.metadata.create_all(bind=engine)
@@ -122,8 +122,8 @@ def test_eval_set_grows_and_provider_runner_is_manual(monkeypatch):
 def test_tool_effects_fill_draft_require_confirmation_and_throttle_handoff(monkeypatch):
     from app.core.config import settings
     from app.services import agent_brain
-    from app.services.agent_conversation import MessageCommand, send_message
     from app.services.agent_common import hash_value
+    from app.services.agent_conversation import MessageCommand, send_message
 
     monkeypatch.setattr(settings, "agent_llm_enabled", True)
     monkeypatch.setattr(settings, "agent_llm_api_key", "test-key")

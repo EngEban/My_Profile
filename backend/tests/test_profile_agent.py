@@ -1,8 +1,9 @@
 from fastapi.testclient import TestClient
-from app.main import app
-from app.db.base import Base
-from app.db.session import engine, SessionLocal
+
 from app import models  # noqa: F401
+from app.db.base import Base
+from app.db.session import SessionLocal, engine
+from app.main import app
 from app.models import AgentLead, Project, Skill
 
 Base.metadata.create_all(bind=engine)

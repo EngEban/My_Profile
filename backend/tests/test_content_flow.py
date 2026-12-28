@@ -1,7 +1,6 @@
+import base64
 from collections.abc import Generator
 from pathlib import Path
-
-import base64
 
 import pytest
 from fastapi.testclient import TestClient
@@ -10,11 +9,11 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.api.deps import get_db
-from app.core.security import hash_password
 from app.core.config import settings
+from app.core.security import hash_password
 from app.db.base import Base
 from app.main import app
-from app.models import AdminUser, CustomPage
+from app.models import AdminUser
 
 
 @pytest.fixture

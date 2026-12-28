@@ -1,7 +1,10 @@
-from datetime import datetime, timedelta, timezone
+from contextlib import suppress
+from datetime import UTC, datetime, timedelta
+
 import jwt
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
+
 from app.core.config import settings
 
 password_hash = PasswordHasher()
@@ -15,10 +18,9 @@ def hash_password(password: str) -> str:
 
 def verify_dummy_password(password: str) -> None:
     """Spend comparable Argon2 time when an account does not exist."""
-    try:
+    # Timing equalisation only; the result is intentionally discarded.
+    with suppress(Exception):
         password_hash.verify(_DUMMY_HASH, password)
-    except Exception:
-        pass
 
 
 def verify_password(password: str, hashed: str) -> bool:
@@ -29,8 +31,8 @@ def verify_password(password: str, hashed: str) -> bool:
 
 
 def create_access_token(subject: str, token_version: int = 0) -> str:
-    expires = datetime.now(timezone.utc) + timedelta(minutes=settings.access_token_expire_minutes)
-    return jwt.encode({"sub": subject, "ver": token_version, "exp": expires, "iat": datetime.now(timezone.utc)}, settings.secret_key, algorithm=ALGORITHM)
+    expires = datetime.now(UTC) + timedelta(minutes=settings.access_token_expire_minutes)
+    return jwt.encode({"sub": subject, "ver": token_version, "exp": expires, "iat": datetime.now(UTC)}, settings.secret_key, algorithm=ALGORITHM)
 
 
 def decode_access_token(token: str) -> dict:

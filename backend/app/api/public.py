@@ -1,14 +1,43 @@
-from fastapi import APIRouter, Depends, HTTPException, Request, Query, Response
-from sqlalchemy.orm import Session
-from sqlalchemy import desc, or_
-from app.db.session import get_db
-from app.models import Profile, Project, ResearchItem, Article, Skill, Experience, Education, Certification, WebsiteSetting, ContactMessage, CustomPage
-from app.schemas.content import ContactInput
-from app.core.config import settings as app_settings
-from app.services.content import serialize_public, serialize_public_many, public_settings, escape_like, rate_limit_exceeded, record_rate_limit_hit, published
-from app.schemas.responses import ContentRecordResponse, MessageResponse, NavigationResponse, ProfileResponse, PublicPageResponse, SettingsResponse
-import hmac
 import hashlib
+import hmac
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from sqlalchemy import desc, or_
+from sqlalchemy.orm import Session
+
+from app.core.config import settings as app_settings
+from app.db.session import get_db
+from app.models import (
+    Article,
+    Certification,
+    ContactMessage,
+    CustomPage,
+    Education,
+    Experience,
+    Profile,
+    Project,
+    ResearchItem,
+    Skill,
+    WebsiteSetting,
+)
+from app.schemas.content import ContactInput
+from app.schemas.responses import (
+    ContentRecordResponse,
+    MessageResponse,
+    NavigationResponse,
+    ProfileResponse,
+    PublicPageResponse,
+    SettingsResponse,
+)
+from app.services.content import (
+    escape_like,
+    public_settings,
+    published,
+    rate_limit_exceeded,
+    record_rate_limit_hit,
+    serialize_public,
+    serialize_public_many,
+)
 
 router = APIRouter(prefix="/public", tags=["Public Website"])
 

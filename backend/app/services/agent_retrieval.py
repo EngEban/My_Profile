@@ -7,7 +7,6 @@ from app.core.config import settings
 from app.services.agent_persona import _chunk, load_persona, persona_chunks
 from app.services.agent_text import is_forbidden
 
-
 TOKEN_RE = re.compile(r"[\w\u0600-\u06FF]+", re.UNICODE)
 
 
@@ -20,7 +19,7 @@ STOPWORDS = {
     "who", "why", "any", "all", "this", "that", "from", "into", "will",
     "شو", "هل", "في", "من", "على", "إلى", "الى", "أن", "ان", "ما", "هو", "هي",
     "غير", "رايك", "موضوع", "عندي", "بدي", "عايز", "لو", "عشان", "كيف",
-    "متى", "وين", "ليش", "عندك", "بتقدر", "تقدر", "ممكن", "ايش", "شو", "بتشتغل", "وشو",
+    "متى", "وين", "ليش", "عندك", "بتقدر", "تقدر", "ممكن", "ايش", "بتشتغل", "وشو",
 }
 
 # A chunk must clear both a BM25-style score floor and a query-token

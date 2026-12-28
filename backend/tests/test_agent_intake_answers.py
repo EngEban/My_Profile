@@ -1,9 +1,9 @@
 import pytest
 from fastapi.testclient import TestClient
 
+from app import models  # noqa: F401
 from app.db.base import Base
 from app.db.session import SessionLocal, engine
-from app import models  # noqa: F401
 from app.main import app
 from app.models import AgentLead, RateLimitHit
 from app.services import agent as svc

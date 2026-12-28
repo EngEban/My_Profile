@@ -3,9 +3,9 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from app import models  # noqa: F401
 from app.db.base import Base
 from app.db.session import engine
-from app import models  # noqa: F401
 from app.main import app
 from app.services import agent as svc
 

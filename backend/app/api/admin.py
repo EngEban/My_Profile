@@ -1,16 +1,64 @@
+from urllib.parse import urlparse
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from urllib.parse import urlparse
+from sqlalchemy import desc, func, or_
 from sqlalchemy.orm import Session
-from sqlalchemy import func, desc, or_
-from app.db.session import get_db
+
 from app.api.deps import get_current_admin
-from app.models import (AdminUser, Project, ResearchItem, Article, Skill, Experience, Education,
-                        Certification, ContactMessage, MediaAsset, Profile, WebsiteSetting, ActivityLog, CustomPage)
-from app.schemas.content import (ProjectInput, ResearchInput, ArticleInput, SkillInput, ExperienceInput,
-                                 EducationInput, CertificationInput, ProfileInput, CustomPageInput)
-from app.services.content import serialize, serialize_many, list_query, create_record, update_record, delete_record, log_activity, not_deleted, published
-from app.schemas.responses import ActivityPageResponse, AdminPageResponse, ContentRecordResponse, DashboardResponse, MediaPageResponse, MessageResponse, ProfileResponse, RevisionPageResponse, SettingsResponse
+from app.db.session import get_db
+from app.models import (
+    ActivityLog,
+    AdminUser,
+    Article,
+    Certification,
+    ContactMessage,
+    CustomPage,
+    Education,
+    Experience,
+    MediaAsset,
+    Profile,
+    Project,
+    ResearchItem,
+    Skill,
+    WebsiteSetting,
+)
+from app.models import ContentRevision as _ContentRevision
+from app.schemas.content import (
+    ArticleInput,
+    CertificationInput,
+    CustomPageInput,
+    EducationInput,
+    ExperienceInput,
+    ProfileInput,
+    ProjectInput,
+    ResearchInput,
+    SkillInput,
+)
+from app.schemas.responses import (
+    ActivityPageResponse,
+    AdminPageResponse,
+    ContentRecordResponse,
+    DashboardResponse,
+    MediaPageResponse,
+    MessageResponse,
+    ProfileResponse,
+    RevisionPageResponse,
+    SettingsResponse,
+)
+from app.services.content import (
+    create_record,
+    delete_record,
+    list_query,
+    log_activity,
+    not_deleted,
+    published,
+    serialize,
+    serialize_many,
+    update_record,
+)
+from app.services.content import restore_record as _restore_record
+from app.services.content import restore_revision as _restore_revision
 
 router = APIRouter(prefix="/admin", tags=["Admin CMS"], dependencies=[Depends(get_current_admin)])
 
@@ -89,7 +137,7 @@ def dashboard(db: Session = Depends(get_db)):
         "pages": _count(CustomPage),
         "published_pages": _count(CustomPage, CustomPage.status == "published"),
     }
-    activities = db.query(ActivityLog).order_by(desc(ActivityLog.created_at)).limit(8).all()
+    activities = db.query(ActivityLog).order_by(ActivityLog.created_at.desc()).limit(8).all()
     recent_projects = not_deleted(db.query(Project), Project).order_by(desc(Project.created_at)).limit(5).all()
     recent_articles = not_deleted(db.query(Article), Article).order_by(desc(Article.created_at)).limit(5).all()
     profile = db.query(Profile).first()
@@ -397,15 +445,13 @@ def update_settings(payload: SettingsInput, db: Session = Depends(get_db), admin
 
 @router.get("/activity", response_model=ActivityPageResponse, response_model_exclude_unset=True)
 def activity(page: int = Query(1, ge=1, le=1000), page_size: int = Query(30, ge=1, le=100), db: Session = Depends(get_db)):
-    query = db.query(ActivityLog).order_by(desc(ActivityLog.created_at))
+    query = db.query(ActivityLog).order_by(ActivityLog.created_at.desc())
     total = query.count()
     items = query.offset((page - 1) * page_size).limit(page_size).all()
     return {"items": [serialize(item, db, False) for item in items], "total": total, "page": page, "page_size": page_size}
 
 
 # --- Soft-delete restore + revision history (generic over CMS resources) ---
-from app.models import ContentRevision as _ContentRevision
-from app.services.content import restore_record as _restore_record, restore_revision as _restore_revision
 
 _RESOURCE_MODELS = {
     "projects": (Project, "project"), "research": (ResearchItem, "research"),
