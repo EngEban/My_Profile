@@ -101,11 +101,11 @@ def test_blanket_acceptance_claims_are_detected(text):
 
 
 @pytest.mark.parametrize("text", [
-    "Eban welcomes requests of many kinds. Tell me what you want to build "
-    "and I'll prepare a summary; he reviews the scope and decides himself.",
+    ("Eban welcomes requests of many kinds. Tell me what you want to build "
+     "and I'll prepare a summary; he reviews the scope and decides himself."),
     "Eban reviews every request himself before accepting anything.",
-    "إيبان بيرحب بطلبات من مختلف الأنواع. احكيلي شو بدك تبني وبجهز ملخص، "
-    "وهو بيراجع النطاق وبيقرر بنفسه.",
+    ("إيبان بيرحب بطلبات من مختلف الأنواع. احكيلي شو بدك تبني وبجهز ملخص، "
+     "وهو بيراجع النطاق وبيقرر بنفسه."),
     "إيبان بيراجع كل طلب بنفسه قبل ما يقبل أي شي.",
     "إيبان يجتمع في أي مكان مريح يقبله العميل: شات موقعه أو واتساب.",
 ])
