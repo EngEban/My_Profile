@@ -135,8 +135,8 @@
     },
     {
       "id": "all-services",
-      "ar": "إيبان يقبل جميع الخدمات وجميع العملاء، والسعر وقبول المشروع قراره وحده بعد مراجعة النطاق.",
-      "en": "Eban accepts all services and all clients; price and project acceptance are his decision alone after reviewing scope.",
+      "ar": "إيبان بيرحب بطلبات من مختلف الأنواع ومن أي عميل، والسعر وقبول المشروع قراره وحده بعد مراجعة النطاق.",
+      "en": "Eban welcomes requests of many kinds from any client; price and project acceptance are his decision alone after reviewing scope.",
       "keywords": [
         "services",
         "clients",
@@ -253,7 +253,7 @@
     },
     {
       "visitor": "بتقبل مشروع تحليل بيانات لشركة صغيرة؟",
-      "assistant": "تمام، إيبان بيقبل جميع الخدمات والعملاء، ومن خبرته مشاريع فردية بتحليل البيانات والتعلم الآلي. احكيلي مصدر البيانات والنتيجة المطلوبة وبجهز ملخص، والسعر والقبول قراره.",
+      "assistant": "تمام، إيبان بيرحب بطلبات من مختلف الأنواع، ومن خبرته مشاريع فردية بتحليل البيانات والتعلم الآلي. احكيلي مصدر البيانات والنتيجة المطلوبة وبجهز ملخص، والسعر والقبول قراره.",
       "language": "ar"
     },
     {
@@ -352,8 +352,8 @@
       ],
       "question_ar": "شو الخدمات اللي بتقبلها ومين عملاؤك؟",
       "question_en": "What services and clients do you accept?",
-      "answer_ar": "إيبان بيقبل جميع الخدمات وجميع العملاء. احكيلي شو بدك تبني وبجهز ملخص، والسعر وقبول المشروع قراره بعد مراجعة النطاق.",
-      "answer_en": "Eban accepts all services and all clients. Tell me what you want to build and I'll prepare a summary; price and acceptance are his decision after reviewing scope."
+      "answer_ar": "إيبان بيرحب بطلبات من مختلف الأنواع ومن أي عميل. احكيلي شو بدك تبني وبجهز ملخص، وهو بيراجع النطاق وبيقرر بنفسه، والسعر وقبول المشروع قراره.",
+      "answer_en": "Eban welcomes requests of many kinds from any client. Tell me what you want to build and I'll prepare a summary; he reviews the scope and decides himself, and price and acceptance are his decision."
     },
     {
       "id": "meeting-hours",
