@@ -9,7 +9,7 @@ The CMS lets the owner manage projects, research, articles, skills, experience, 
 ## Features
 
 - Public portfolio: Home, About, Projects, Research, Blog, Skills, Contact, and detail pages.
-- Bilingual English/Arabic content with language-specific `/en/...` and `/ar/...` routes, RTL/LTR document direction, theme switching, and responsive layouts.
+- Bilingual English/Arabic content with language-specific `/en/...` and `/ar/...` routes, RTL/LTR document direction (English default), the dark copper visual identity with self-hosted fonts, and responsive layouts.
 - Protected admin CMS with real database statistics, profile completion checks, CRUD for content, media reuse, contact inbox, settings, and password change.
 - Dynamic custom Page Builder: create bilingual pages from safe content blocks, preview before publishing, set SEO metadata, and optionally add them to public navigation.
 - Case-study fields for projects: problem, solution, contribution, architecture, engineering decisions, challenges, and results.

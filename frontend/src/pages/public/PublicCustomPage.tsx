@@ -34,7 +34,7 @@ export default function PublicCustomPage() {
   if (!page) return <div className="public-loading" role="status"><span className="spinner" /> {ar ? 'جارٍ تحميل الصفحة...' : 'Loading page…'}</div>
 
   return <article className="public-page custom-public-page">
-    <header className="custom-page-hero public-container"><span className="eyebrow">{ar ? 'صفحة' : 'CUSTOM PAGE'}</span><h1>{localized(page as Record<string, unknown>, 'title', language)}</h1>{localized(page as Record<string, unknown>, 'excerpt', language) && <p>{localized(page as Record<string, unknown>, 'excerpt', language)}</p>}</header>
+    <header className="custom-page-hero public-container"><h1>{localized(page as Record<string, unknown>, 'title', language)}</h1>{localized(page as Record<string, unknown>, 'excerpt', language) && <p>{localized(page as Record<string, unknown>, 'excerpt', language)}</p>}</header>
     <main className="public-container custom-page-content"><PageBlocks blocks={page.blocks || []} language={language} /></main>
   </article>
 }

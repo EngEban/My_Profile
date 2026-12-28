@@ -242,7 +242,7 @@ export default function AgentChat({ language }: { language: 'ar' | 'en' }) {
     </section>}
     <button type="button" className="agent-fab" onClick={() => void toggle()}
       aria-expanded={open} aria-label={ar ? 'محادثة المساعد الذكي' : 'Chat with the AI assistant'}>
-      <MessageCircle size={20} /><span>{ar ? 'المساعد الذكي' : 'AI assistant'}</span>
+      <MessageCircle size={20} /><span>{ar ? 'اسأل المساعد' : 'Ask my assistant'}</span>
     </button>
   </div>
 }
