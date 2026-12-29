@@ -8,11 +8,11 @@ import { fileURLToPath } from 'node:url'
 const dist = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist')
 const base = (process.env.PUBLIC_SITE_URL || '').replace(/\/$/, '')
 const routes = [
-  ['', 'Personal Portfolio', 'Personal portfolio, engineering work, research and technical writing.', 'الملف الشخصي', 'مشاريع هندسية وأبحاث وكتابة تقنية.'],
+  ['', 'Eban Tbail', 'Personal portfolio, engineering work, research and technical writing.', 'الملف الشخصي', 'مشاريع هندسية وأبحاث وكتابة تقنية.'],
   ['about', 'About', 'Professional introduction, experience, education and certifications.', 'نبذة مهنية', 'مقدمة مهنية وخبرة وتعليم وشهادات.'],
   ['projects', 'Projects', 'A selection of applications, platforms and engineering work.', 'المشاريع', 'مجموعة من التطبيقات والأنظمة والأعمال الهندسية.'],
   ['research', 'Research', 'Technical investigations, experiments and research notes.', 'الأبحاث', 'دراسات تقنية وتجارب وملاحظات بحثية.'],
-  ['blog', 'Writing', 'Articles, tutorials and ideas from the engineering journey.', 'المقالات', 'مقالات ودروس وأفكار من رحلة هندسة البرمجيات.'],
+  ['blog', 'Blog', 'Articles, tutorials and ideas from the engineering journey.', 'المدونة', 'مقالات ودروس وأفكار من رحلة هندسة البرمجيات.'],
   ['skills', 'Skills', 'Technical skills and tools.', 'المهارات', 'المهارات والأدوات التقنية.'],
   ['contact', 'Contact', 'Start a conversation about a project or technical question.', 'تواصل', 'ابدأ محادثة حول مشروع أو سؤال تقني.'],
 ]

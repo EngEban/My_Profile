@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate, useParams } from 'react-router-dom'
-import { ArrowUpRight, Lock, Menu, Moon, Sun, X } from 'lucide-react'
+import { ArrowUpRight, Lock, Menu, X } from 'lucide-react'
 import { safeHref } from '../api/client'
 import type { NavigationResponse, ProfileResponse, SettingsResponse } from '../api/generated'
 import { queryKeys, useApiQuery } from '../api/query'
@@ -13,33 +13,53 @@ type ProfileSummary = ProfileResponse
 type NavigationPage = NavigationResponse['items'][number] & { id: number; slug: string; title: string; title_ar?: string | null; navigation_label?: string | null; navigation_label_ar?: string | null; navigation_order?: number | null }
 type SiteSettings = SettingsResponse
 
+/* Identity particle field: copper/patina motes drifting up (eban-portfolio.html #fx). */
+function IdentityParticles() {
+  const ref = useRef<HTMLCanvasElement>(null)
+  useEffect(() => {
+    const canvas = ref.current
+    const ctx = canvas?.getContext('2d')
+    if (!canvas || !ctx) return
+    const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const size = () => { canvas.width = window.innerWidth; canvas.height = window.innerHeight }
+    size()
+    window.addEventListener('resize', size)
+    const particles = Array.from({ length: 60 }, () => [Math.random(), Math.random(), Math.random() * 1.6 + .4, Math.random() * 7])
+    let frame = 0
+    const draw = (now = 0) => {
+      ctx.clearRect(0, 0, canvas.width, canvas.height)
+      for (const p of particles) {
+        if (!calm) { p[1] -= .0004; if (p[1] < 0) p[1] = 1 }
+        ctx.globalAlpha = .25 + .35 * Math.abs(Math.sin(now / 1400 + p[3]))
+        ctx.fillStyle = p[3] > 5.8 ? '#6FB5A2' : '#E2A474'
+        ctx.beginPath()
+        ctx.arc(p[0] * canvas.width + Math.sin(now / 3000 + p[3]) * 14, p[1] * canvas.height, p[2], 0, 7)
+        ctx.fill()
+      }
+      if (!calm) frame = requestAnimationFrame(draw)
+    }
+    draw()
+    return () => { cancelAnimationFrame(frame); window.removeEventListener('resize', size) }
+  }, [])
+  return <canvas ref={ref} className="identity-particles" aria-hidden="true" />
+}
+
 export default function PublicLayout() {
   const { lang } = useParams()
   const location = useLocation()
   const navigate = useNavigate()
   const { admin, loading: authLoading } = useAuth()
   const routeLanguage: Language | null = lang === 'ar' || lang === 'en' ? lang : null
-  const initialRouteLanguage = useRef(routeLanguage).current
-  const [hasSavedLanguagePreference] = useState(() => ['ar', 'en'].includes(localStorage.getItem('portfolio-language') || ''))
+  // English is the default; Arabic only from the route or a saved visitor choice.
   const [storedLanguage, setStoredLanguage] = useState<Language>(() => localStorage.getItem('portfolio-language') === 'ar' ? 'ar' : 'en')
   const language: Language = routeLanguage || storedLanguage
-  const [theme, setTheme] = useState<'light' | 'dark'>(() => localStorage.getItem('portfolio-theme') === 'dark' ? 'dark' : 'light')
   const profileQuery = useApiQuery<ProfileSummary>(queryKeys.publicProfile, '/public/profile')
   const settingsQuery = useApiQuery<SiteSettings>(queryKeys.publicSettings, '/public/settings')
   const navigationQuery = useApiQuery<NavigationResponse>(queryKeys.navigation, '/public/pages/navigation')
   const profile = profileQuery.data || {}
   const settings = settingsQuery.data || {}
   const customPages = (navigationQuery.data?.items || []) as NavigationPage[]
-  const settingsLoaded = !settingsQuery.isPending
   const [menuOpen, setMenuOpen] = useState(false)
-
-  useEffect(() => {
-    const loadedSettings = settingsQuery.data
-    if (!loadedSettings || initialRouteLanguage || hasSavedLanguagePreference) return
-    const defaultLanguage: Language = loadedSettings.general?.default_language === 'ar' && loadedSettings.general?.allow_arabic !== false ? 'ar' : 'en'
-    setStoredLanguage(defaultLanguage)
-    localStorage.setItem('portfolio-language', defaultLanguage)
-  }, [hasSavedLanguagePreference, initialRouteLanguage, settingsQuery.data])
 
   const pathFor = useCallback((path: string) => {
     const clean = path.startsWith('/') ? path : `/${path}`
@@ -61,51 +81,43 @@ export default function PublicLayout() {
       localStorage.setItem('portfolio-language', routeLanguage)
       return
     }
-    if (!settingsLoaded) return
     const nextPath = pathFor(location.pathname)
     if (location.pathname !== nextPath) navigate(`${nextPath}${location.search}`, { replace: true })
-  }, [routeLanguage, location.pathname, location.search, navigate, pathFor, settingsLoaded])
+  }, [routeLanguage, location.pathname, location.search, navigate, pathFor])
 
   useEffect(() => {
     document.documentElement.lang = language
     document.documentElement.dir = language === 'ar' ? 'rtl' : 'ltr'
   }, [language])
 
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme
-  }, [theme])
-
-  const changeTheme = () => {
-    const next = theme === 'dark' ? 'light' : 'dark'
-    setTheme(next)
-    localStorage.setItem('portfolio-theme', next)
-  }
-
   const isArabic = language === 'ar'
   const links = useMemo(() => [
     { to: '/', label: isArabic ? 'الرئيسية' : 'Home' },
-    { to: '/about', label: isArabic ? 'من أنا' : 'About' },
+    { to: '/about', label: isArabic ? 'عني' : 'About' },
     { to: '/projects', label: isArabic ? 'المشاريع' : 'Projects' },
     { to: '/research', label: isArabic ? 'الأبحاث' : 'Research' },
-    { to: '/blog', label: isArabic ? 'المقالات' : 'Writing' },
+    { to: '/blog', label: isArabic ? 'المدونة' : 'Blog' },
     { to: '/skills', label: isArabic ? 'المهارات' : 'Skills' },
   ], [isArabic])
   const dynamicLinks = useMemo(() => customPages.map(page => ({ to: `/pages/${page.slug}`, label: (isArabic ? page.navigation_label_ar : page.navigation_label) || (isArabic ? page.title_ar : page.title) || page.title })), [customPages, isArabic])
   const socials = (profile.social_links || []) as Array<{ url: string; label?: string; platform?: string }>
-  const displayName = isArabic ? (profile.display_name_ar || profile.display_name) : profile.display_name
-  const siteTitle = settings.general?.website_title || displayName || 'Personal Portfolio'
+  const displayName = (isArabic ? (profile.display_name_ar || profile.display_name) : profile.display_name) || (isArabic ? 'إيبان طبيل' : 'Eban Tbail')
+  const siteTitle = settings.general?.website_title || displayName
+  const bio = isArabic ? profile.bio_ar : profile.bio
+  const showConnect = socials.length > 0 || Boolean(profile.email) || (!authLoading && Boolean(admin))
   if (lang && lang !== 'ar' && lang !== 'en') return <NotFound />
 
   return <SiteContext.Provider value={{ language, setLanguage: changeLanguage, pathFor, seoDefaults: { title: settings.seo?.title || undefined, description: settings.seo?.description || undefined, canonical_url: settings.seo?.canonical_url || undefined }, siteTitle }}>
-    <div className={`public-site ${isArabic ? 'rtl' : ''} ${theme === 'dark' ? 'dark-theme' : ''}`} dir={isArabic ? 'rtl' : 'ltr'}>
+    <div className={`public-site ${isArabic ? 'rtl' : ''}`} dir={isArabic ? 'rtl' : 'ltr'}>
+      <IdentityParticles />
       <a className="skip-link" href="#main-content">{isArabic ? 'انتقل إلى المحتوى' : 'Skip to content'}</a>
       <header className="public-header"><div className="public-nav-wrap">
-        <Link to={pathFor('/')} className="public-brand"><span className="public-brand-mark">{displayName ? displayName.slice(0, 1).toUpperCase() : 'P'}</span><span>{displayName || siteTitle}<small>{(isArabic ? profile.professional_title_ar : profile.professional_title) || 'PERSONAL PORTFOLIO'}</small></span></Link>
-        <nav className={`public-nav ${menuOpen ? 'open' : ''}`} aria-label={isArabic ? 'التنقل الرئيسي' : 'Main navigation'}>{[...links, ...dynamicLinks].map(link => <NavLink key={link.to} to={pathFor(link.to)} end={link.to === '/'} onClick={() => setMenuOpen(false)}>{link.label}</NavLink>)}<Link className="nav-contact" to={pathFor('/contact')} onClick={() => setMenuOpen(false)}>{isArabic ? 'تواصل معي' : 'Let’s talk'} <ArrowUpRight size={15} /></Link></nav>
-        <div className="public-header-actions">{settings.general?.allow_arabic !== false && <button className="language-toggle" onClick={() => changeLanguage(isArabic ? 'en' : 'ar')} aria-label={isArabic ? 'Switch to English' : 'التبديل إلى العربية'}>{isArabic ? 'EN' : 'عربي'}</button>}<button className="language-toggle theme-toggle" onClick={changeTheme} aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'} title={theme === 'dark' ? 'Light mode' : 'Dark mode'}>{theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}</button><button className="public-menu-toggle" onClick={() => setMenuOpen(!menuOpen)} aria-expanded={menuOpen} aria-label={menuOpen ? 'Close menu' : 'Open menu'}>{menuOpen ? <X size={21} /> : <Menu size={21} />}</button></div>
+        <Link to={pathFor('/')} className="public-brand">{displayName}</Link>
+        <nav className={`public-nav ${menuOpen ? 'open' : ''}`} aria-label={isArabic ? 'التنقل الرئيسي' : 'Main navigation'}>{[...links, ...dynamicLinks].map(link => <NavLink key={link.to} to={pathFor(link.to)} end={link.to === '/'} onClick={() => setMenuOpen(false)}>{link.label}</NavLink>)}<Link className="nav-contact" to={pathFor('/contact')} onClick={() => setMenuOpen(false)}>{isArabic ? 'تواصل' : 'Contact'} <ArrowUpRight size={15} /></Link></nav>
+        <div className="public-header-actions">{settings.general?.allow_arabic !== false && <button className="language-toggle" onClick={() => changeLanguage(isArabic ? 'en' : 'ar')} aria-label={isArabic ? 'Switch to English' : 'التبديل إلى العربية'}>{isArabic ? 'English' : 'العربية'}</button>}<button className="public-menu-toggle" onClick={() => setMenuOpen(!menuOpen)} aria-expanded={menuOpen} aria-label={menuOpen ? 'Close menu' : 'Open menu'}>{menuOpen ? <X size={21} /> : <Menu size={21} />}</button></div>
       </div></header>
       <main className="public-main" id="main-content"><Outlet /></main>
-      <footer className="public-footer"><div className="public-footer-inner"><div><Link to={pathFor('/')} className="public-brand footer-brand"><span className="public-brand-mark">{displayName ? displayName.slice(0, 1).toUpperCase() : 'P'}</span><span>{displayName || 'Portfolio'}<small>{isArabic ? 'مهندس برمجيات · الذكاء الاصطناعي' : 'SOFTWARE · AI · RESEARCH'}</small></span></Link><p>{(isArabic ? profile.bio_ar : profile.bio) || (isArabic ? 'مساحة لعرض المشاريع والأبحاث والكتابة التقنية.' : 'A space for engineering work, research and technical writing.')}</p></div><div className="footer-links"><span>{isArabic ? 'استكشف' : 'EXPLORE'}</span><Link to={pathFor('/projects')}>{isArabic ? 'المشاريع' : 'Projects'}</Link><Link to={pathFor('/research')}>{isArabic ? 'الأبحاث' : 'Research'}</Link><Link to={pathFor('/blog')}>{isArabic ? 'المقالات' : 'Writing'}</Link>{dynamicLinks.map(link => <Link key={link.to} to={pathFor(link.to)}>{link.label}</Link>)}</div><div className="footer-links"><span>{isArabic ? 'تواصل' : 'CONNECT'}</span>{socials.slice(0, 4).map((social, index) => <a href={safeHref(social.url)} target="_blank" rel="noreferrer" key={index}>{social.label || social.platform || 'Social link'} <ArrowUpRight size={12} /></a>)}{profile.email && <a href={`mailto:${profile.email}`}>{profile.email} <ArrowUpRight size={12} /></a>}{!authLoading && admin && (<Link to="/admin" className="footer-admin-link" title={isArabic ? 'لوحة التحكم' : 'Admin dashboard'} aria-label={isArabic ? 'لوحة التحكم' : 'Admin dashboard'}><Lock size={12} /> {isArabic ? 'لوحة التحكم' : 'Admin'}</Link>)}</div></div><div className="footer-bottom"><span>© {new Date().getFullYear()} {displayName || 'Portfolio'}. {isArabic ? 'جميع الحقوق محفوظة.' : 'All rights reserved.'}</span><span>{settings.general?.footer_text || (isArabic ? 'صُمم بعناية.' : 'Designed with intention.')}</span></div></footer>
+      <footer className="public-footer"><div className="public-footer-inner"><div><Link to={pathFor('/')} className="public-brand footer-brand">{displayName}</Link>{bio && <p>{bio}</p>}</div><div className="footer-links"><span>{isArabic ? 'استكشف' : 'EXPLORE'}</span><Link to={pathFor('/projects')}>{isArabic ? 'المشاريع' : 'Projects'}</Link><Link to={pathFor('/research')}>{isArabic ? 'الأبحاث' : 'Research'}</Link><Link to={pathFor('/blog')}>{isArabic ? 'المدونة' : 'Blog'}</Link>{dynamicLinks.map(link => <Link key={link.to} to={pathFor(link.to)}>{link.label}</Link>)}</div>{showConnect && <div className="footer-links"><span>{isArabic ? 'تواصل' : 'CONNECT'}</span>{socials.slice(0, 4).map((social, index) => <a href={safeHref(social.url)} target="_blank" rel="noreferrer" key={index}>{social.label || social.platform || 'Social link'} <ArrowUpRight size={12} /></a>)}{profile.email && <a href={`mailto:${profile.email}`}>{profile.email} <ArrowUpRight size={12} /></a>}{!authLoading && admin && (<Link to="/admin" className="footer-admin-link" title={isArabic ? 'لوحة التحكم' : 'Admin dashboard'} aria-label={isArabic ? 'لوحة التحكم' : 'Admin dashboard'}><Lock size={12} /> {isArabic ? 'لوحة التحكم' : 'Admin'}</Link>)}</div>}</div><div className="footer-bottom"><span>© {new Date().getFullYear()} {displayName}</span>{settings.general?.footer_text && <span>{settings.general.footer_text}</span>}</div></footer>
       <AgentChat language={language} />
     </div>
   </SiteContext.Provider>
