@@ -1,8 +1,19 @@
 """Owner-approved persona loading and persona knowledge chunks."""
 import json
+import logging
+import threading
 from pathlib import Path
 
 from app.core.config import settings
+
+logger = logging.getLogger("app.agent.persona")
+
+# (resolved path, mtime_ns, size) -> parsed persona. The file is read on
+# every agent turn otherwise; a corrupt file must degrade to "no persona"
+# (cached, so it is not re-parsed and re-logged per message) instead of
+# raising a 500 on every conversation.
+_CACHE: dict[tuple[str, int, int], dict] = {}
+_CACHE_LOCK = threading.Lock()
 
 
 def load_persona(path: str | None = None) -> dict:
@@ -12,10 +23,31 @@ def load_persona(path: str | None = None) -> dict:
         candidates.append(Path(__file__).resolve().parents[2] / configured)
         candidates.append(Path.cwd() / configured)
     for candidate in candidates:
-        if candidate.is_file():
+        try:
+            stat = candidate.stat()
+        except OSError:
+            continue
+        if not candidate.is_file():
+            continue
+        key = (str(candidate.resolve()), stat.st_mtime_ns, stat.st_size)
+        with _CACHE_LOCK:
+            cached = _CACHE.get(key)
+        if cached is not None:
+            return cached
+        try:
             data = json.loads(candidate.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                return data
+        except (OSError, ValueError):
+            logger.warning(
+                "Persona file %s is unreadable or corrupt JSON; "
+                "continuing without persona knowledge", candidate)
+            data = {}
+        if not isinstance(data, dict):
+            logger.warning("Persona file %s is not a JSON object; ignoring it", candidate)
+            data = {}
+        with _CACHE_LOCK:
+            _CACHE.clear()
+            _CACHE[key] = data
+        return data
     return {}
 
 
@@ -26,24 +58,30 @@ def _chunk(source: str, title: str, text: str, keywords=()) -> dict:
 
 def persona_chunks(persona: dict, lang: str) -> list[dict]:
     chunks: list[dict] = []
-    owner = persona.get("owner") or {}
+    owner = persona.get("owner") if isinstance(persona.get("owner"), dict) else {}
     positioning = owner.get(f"positioning_{lang}") or owner.get("positioning_en") or ""
     title = owner.get(f"title_{lang}") or owner.get("title_en") or ""
     if positioning:
         chunks.append(_chunk("persona:owner", title, positioning,
                              ("who", "about", "من", "خبرة", "مهندس", "engineer")))
     for service in persona.get("services") or []:
+        if not isinstance(service, dict):
+            continue
         text = service.get(f"description_{lang}") or service.get("description_en") or ""
         name = service.get(f"title_{lang}") or service.get("title_en") or service.get("id", "service")
         if text:
             chunks.append(_chunk(f"persona:service:{service.get('id','')}", name, text,
                                  service.get("keywords") or ()))
     for fact in persona.get("approved_facts") or []:
+        if not isinstance(fact, dict):
+            continue
         text = fact.get(f"{lang}") or fact.get("en") or ""
         if text and "TODO_OWNER" not in text:
             chunks.append(_chunk(f"persona:fact:{fact.get('id','')}", "Approved fact", text,
                                  fact.get("keywords") or ()))
     for faq in persona.get("faq") or []:
+        if not isinstance(faq, dict):
+            continue
         question = faq.get(f"question_{lang}") or faq.get("question_en") or ""
         answer = faq.get(f"answer_{lang}") or faq.get("answer_en") or ""
         if answer:

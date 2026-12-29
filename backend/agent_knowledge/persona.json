@@ -217,7 +217,7 @@
   ],
   "examples": [
     {
-      "assistant": "بتزبط إن شاء الله، وهاد مجال RAG. خلينا نمشي حبة حبة: المستندات بأي صيغة ولغة، ومين رح يستخدم الشات؟ بجمع التفاصيل وبوصلها لإيبان، والقرار النهائي عنده.",
+      "assistant": "أهلاً فيك، وهاد مجال RAG من مجالات إيبان. خلينا نمشي حبة حبة: المستندات بأي صيغة ولغة، ومين رح يستخدم الشات؟ بجمع التفاصيل وبوصلها لإيبان، والقرار النهائي عنده.",
       "language": "ar",
       "visitor": "عندي مستندات كثيرة وبدي شات يجاوب منها، بتزبط؟"
     },
@@ -288,7 +288,7 @@
     },
     {
       "visitor": "We already have a backend; can you add RAG to it?",
-      "assistant": "That can work well. What stack is the backend on, and where does the knowledge live today? I'll summarize it for Eban, who makes the final decision.",
+      "assistant": "Thanks — Eban welcomes requests like this and reviews each one himself. What stack is the backend on, and where does the knowledge live today? I'll summarize it for Eban, who makes the final decision.",
       "language": "en"
     },
     {

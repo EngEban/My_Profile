@@ -19,13 +19,13 @@ from app.core.security import (
 from app.db.session import get_db
 from app.models import AdminUser, RateLimitHit
 from app.schemas.responses import AdminMeResponse, LoginResponse, MessageResponse, MfaSetupResponse
-from app.services.content import rate_limit_exceeded, record_rate_limit_hit, reset_rate_limit
+from app.services.content import release_rate_limit_hits, reset_rate_limit, try_acquire_rate_limit
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
 
 class LoginInput(BaseModel):
-    email: EmailStr
+    email: EmailStr = Field(max_length=255)
     totp_code: str | None = Field(default=None, max_length=12)
     password: str = Field(min_length=1, max_length=256)
 
@@ -61,27 +61,26 @@ def login(payload: LoginInput, request: Request, response: Response, db: Session
     # Hard lockout is IP+email (plus a much higher IP-only abuse ceiling);
     # email-only failures only add a short delay so an attacker cannot lock
     # the real owner out from elsewhere.
-    if (rate_limit_exceeded(db, "admin_login_ip_email", ip_email_hash, limit=10, window_seconds=900)
-            or rate_limit_exceeded(db, "admin_login", ip_hash, limit=50, window_seconds=900)):
-        raise HTTPException(status_code=429, detail="Too many sign-in attempts. Please try again in 15 minutes.")
     delay = _email_delay_seconds(_recent_failures(db, "admin_login_email", email_hash))
+    # Record the attempt atomically before the expensive password check
+    # so a parallel burst cannot pass the check together; the hits are
+    # released/reset on success, so only failures accumulate. The
+    # email-only scope has no hard limit (delay only, computed above).
+    attempt_hits = try_acquire_rate_limit(db, [
+        ("admin_login", ip_hash, 50, 900),
+        ("admin_login_email", email_hash, 100000, 900),
+        ("admin_login_ip_email", ip_email_hash, 10, 900),
+    ])
+    if attempt_hits is None:
+        raise HTTPException(status_code=429, detail="Too many sign-in attempts. Please try again in 15 minutes.")
     if delay:
         time.sleep(delay)
-
-    def record_failure():
-        for scope, key in (("admin_login", ip_hash),
-                           ("admin_login_email", email_hash),
-                           ("admin_login_ip_email", ip_email_hash)):
-            db.add(RateLimitHit(scope=scope, key_hash=key))
-        db.commit()
 
     admin = db.query(AdminUser).filter(AdminUser.email == payload.email.lower()).first()
     if not admin or not admin.is_active:
         verify_dummy_password(payload.password)
-        record_failure()
         raise HTTPException(status_code=401, detail="Email or password is incorrect")
     if not verify_password(payload.password, admin.password_hash):
-        record_failure()
         raise HTTPException(status_code=401, detail="Email or password is incorrect")
     if admin.mfa_enabled:
         from app.core.mfa import decrypt_secret, verify_totp_step
@@ -93,9 +92,9 @@ def login(payload: LoginInput, request: Request, response: Response, db: Session
                                  last_used_step=admin.mfa_last_used_step)
                 if payload.totp_code else None)
         if step is None:
-            record_failure()
             raise HTTPException(status_code=401, detail="A valid authenticator code is required")
         admin.mfa_last_used_step = step
+    release_rate_limit_hits(db, attempt_hits[:1])  # IP scope: own hit only
     reset_rate_limit(db, "admin_login_ip_email", ip_email_hash)
     reset_rate_limit(db, "admin_login_email", email_hash)
     admin.last_login_at = datetime.now(UTC)
@@ -138,11 +137,12 @@ def me(admin: AdminUser = Depends(get_current_admin)):
 @router.post("/change-password", response_model=MessageResponse, response_model_exclude_unset=True)
 def change_password(payload: PasswordChangeInput, request: Request, db: Session = Depends(get_db), admin: AdminUser = Depends(get_current_admin)):
     key = hmac.new(settings.secret_key.encode(), f"pw:{admin.id}".encode(), hashlib.sha256).hexdigest()
-    if rate_limit_exceeded(db, "change_password", key, limit=5, window_seconds=900):
+    attempt_hits = try_acquire_rate_limit(db, [("change_password", key, 5, 900)])
+    if attempt_hits is None:
         raise HTTPException(status_code=429, detail="Too many attempts. Please try again in 15 minutes.")
     if not verify_password(payload.current_password, admin.password_hash):
-        record_rate_limit_hit(db, "change_password", key, window_seconds=900)
         raise HTTPException(status_code=400, detail="Current password is incorrect")
+    release_rate_limit_hits(db, attempt_hits)
     admin.password_hash = hash_password(payload.new_password)
     admin.token_version += 1
     db.commit()
@@ -157,6 +157,17 @@ class MfaDisableInput(BaseModel):
     password: str = Field(min_length=1, max_length=200)
     code: str = Field(min_length=6, max_length=12)
 
+
+
+def _mfa_attempt_hits(db: Session, scope: str, admin: AdminUser) -> list[int]:
+    """5 attempts / 15 min per admin, recorded before verification."""
+    key = hmac.new(settings.secret_key.encode(), f"{scope}:{admin.id}".encode(),
+                   hashlib.sha256).hexdigest()
+    hits = try_acquire_rate_limit(db, [(scope, key, 5, 900)])
+    if hits is None:
+        raise HTTPException(status_code=429,
+                            detail="Too many attempts. Please try again in 15 minutes.")
+    return hits
 
 @router.post("/mfa/setup", response_model=MfaSetupResponse, response_model_exclude_unset=True)
 def mfa_setup(db: Session = Depends(get_db), admin: AdminUser = Depends(get_current_admin)):
@@ -178,6 +189,7 @@ def mfa_enable(payload: MfaCodeInput, db: Session = Depends(get_db),
     from app.core.mfa import decrypt_secret, verify_totp_step
     if not admin.mfa_secret_encrypted:
         raise HTTPException(status_code=409, detail="Run MFA setup first")
+    attempt_hits = _mfa_attempt_hits(db, "mfa_enable", admin)
     try:
         secret = decrypt_secret(admin.mfa_secret_encrypted)
     except Exception:  # noqa: BLE001 - any decrypt failure means re-run setup
@@ -185,6 +197,7 @@ def mfa_enable(payload: MfaCodeInput, db: Session = Depends(get_db),
     step = verify_totp_step(secret, payload.code, last_used_step=admin.mfa_last_used_step)
     if step is None:
         raise HTTPException(status_code=400, detail="Authenticator code is incorrect")
+    release_rate_limit_hits(db, attempt_hits)
     admin.mfa_last_used_step = step
     admin.mfa_enabled = True
     admin.token_version += 1
@@ -198,6 +211,7 @@ def mfa_disable(payload: MfaDisableInput, db: Session = Depends(get_db),
     from app.core.mfa import decrypt_secret, verify_totp_step
     if not admin.mfa_enabled:
         raise HTTPException(status_code=409, detail="MFA is not enabled")
+    attempt_hits = _mfa_attempt_hits(db, "mfa_disable", admin)
     if not verify_password(payload.password, admin.password_hash):
         raise HTTPException(status_code=400, detail="Password is incorrect")
     try:
@@ -207,6 +221,7 @@ def mfa_disable(payload: MfaDisableInput, db: Session = Depends(get_db),
     step = verify_totp_step(secret, payload.code, last_used_step=admin.mfa_last_used_step)
     if step is None:
         raise HTTPException(status_code=400, detail="Authenticator code is incorrect")
+    release_rate_limit_hits(db, attempt_hits)
     admin.mfa_enabled = False
     admin.mfa_secret_encrypted = None
     admin.mfa_last_used_step = None

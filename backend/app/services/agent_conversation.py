@@ -6,6 +6,7 @@ rate limits, owner-mode handling, intake state transitions, notifications,
 and the transaction boundary around optional provider calls.
 """
 import secrets
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -27,7 +28,7 @@ from app.services.agent_common import (
     hash_value,
     message_dict,
 )
-from app.services.content import rate_limit_exceeded, record_rate_limit_hit
+from app.services.content import try_acquire_rate_limit
 from app.services.notifications import enqueue_owner
 
 Notify = Callable[..., object]
@@ -69,9 +70,8 @@ def start_session(db: Session, language: str, ip: str) -> dict:
     if not settings.agent_enabled:
         raise HTTPException(status_code=503, detail="Agent is disabled")
     ip_hash = hash_value(ip)
-    if rate_limit_exceeded(db, "agent_session", ip_hash, limit=20, window_seconds=3600):
+    if try_acquire_rate_limit(db, [("agent_session", ip_hash, 20, 3600)]) is None:
         raise HTTPException(status_code=429, detail="Too many sessions. Please try again later.")
-    record_rate_limit_hit(db, "agent_session", ip_hash, window_seconds=3600)
     token = secrets.token_urlsafe(32)
     lang = "ar" if language.startswith("ar") else "en"
     session = AgentSession(token_hash=hash_value(token), language=lang, state={}, ip_hash=ip_hash)
@@ -91,6 +91,8 @@ def start_session(db: Session, language: str, ip: str) -> dict:
 
 
 def poll_messages(db: Session, token: str, after_id: int, limit: int) -> dict:
+    if not settings.agent_enabled:
+        raise HTTPException(status_code=503, detail="Agent is disabled")
     if not token:
         raise HTTPException(status_code=401, detail="Missing agent session header")
     session = get_session(db, token, allow_closed=True)
@@ -161,17 +163,14 @@ def _enforce_limits(db: Session, session: AgentSession, ip: str) -> int:
         raise HTTPException(status_code=429, detail="Session message limit reached. Please use the contact form.")
     ip_key = hash_value(ip)
     session_key = hash_value(f"agent-session:{session.id}")
-    if (rate_limit_exceeded(db, "agent_message_ip", ip_key,
-                            limit=settings.agent_message_ip_limit,
-                            window_seconds=settings.agent_message_ip_window_seconds)
-            or rate_limit_exceeded(db, "agent_message_session", session_key,
-                                   limit=settings.agent_message_session_limit,
-                                   window_seconds=settings.agent_message_session_window_seconds)):
+    if try_acquire_rate_limit(
+            db, [("agent_message_ip", ip_key, settings.agent_message_ip_limit,
+                  settings.agent_message_ip_window_seconds),
+                 ("agent_message_session", session_key,
+                  settings.agent_message_session_limit,
+                  settings.agent_message_session_window_seconds)],
+            commit=False) is None:
         raise HTTPException(status_code=429, detail="Too many messages. Please try again later.")
-    record_rate_limit_hit(db, "agent_message_ip", ip_key,
-                          window_seconds=settings.agent_message_ip_window_seconds, commit=False)
-    record_rate_limit_hit(db, "agent_message_session", session_key,
-                          window_seconds=settings.agent_message_session_window_seconds, commit=False)
     return count
 
 
@@ -199,12 +198,26 @@ def _record_visitor_message(db, session, command, text, lang):
     return lang, visitor_msg, None
 
 
+def _queue_new_visitor(turn: _Turn, subject: str, body: str) -> bool:
+    """Queue the new-visitor email; mark notified only if it queued.
+
+    enqueue returns None when SMTP is unconfigured or the global
+    throttle is exhausted. Marking notified_at anyway would lose the
+    notification silently and block every later retry.
+    """
+    queued = turn.notify_new_visitor(turn.db, subject, body)
+    if queued:
+        now = datetime.now(UTC)
+        turn.session.notified_at = now
+        turn.session.last_owner_notified_at = now
+        return True
+    return False
+
+
 def _notify_first_visitor(turn: _Turn) -> None:
     if turn.visitor_count == 0 and turn.session.notified_at is None:
-        turn.session.notified_at = datetime.now(UTC)
-        turn.session.last_owner_notified_at = turn.session.notified_at
-        turn.notify_new_visitor(
-            turn.db, "A visitor started talking to your profile agent",
+        _queue_new_visitor(
+            turn, "A visitor started talking to your profile agent",
             f"Language: {turn.lang}\nFirst message: {turn.text[:500]}\n"
             "The conversation is stored; open the admin dashboard to take over, "
             "or the agent will focus on the work essentials and record the request.")
@@ -216,10 +229,12 @@ def _handle_owner_mode(turn: _Turn) -> ConversationOutcome:
     if last is not None and last.tzinfo is None:
         last = last.replace(tzinfo=UTC)
     if last is None or now - last >= timedelta(minutes=10):
-        turn.session.last_owner_notified_at = now
-        turn.notify_owner(turn.db, "New visitor message in your profile agent chat",
-                          f"Session #{turn.session.id} ({turn.lang}): {turn.text[:500]}\n"
-                          "Open the admin dashboard to reply.")
+        queued = turn.notify_owner(
+            turn.db, "New visitor message in your profile agent chat",
+            f"Session #{turn.session.id} ({turn.lang}): {turn.text[:500]}\n"
+            "Open the admin dashboard to reply.")
+        if queued:
+            turn.session.last_owner_notified_at = now
     reply = None
     if not turn.session.owner_ack_sent:
         turn.session.owner_ack_sent = True
@@ -374,11 +389,9 @@ def _handle_intake_field(turn: _Turn) -> ConversationOutcome:
 
 
 def _handle_new_intake(turn: _Turn) -> ConversationOutcome:
-    if turn.session.notified_at is None:
-        turn.session.notified_at = datetime.now(UTC)
-        turn.session.last_owner_notified_at = turn.session.notified_at
-        turn.notify_new_visitor(
-            turn.db, "A serious visitor started talking to your profile agent",
+    if turn.session.notified_at is None and turn.visitor_count > 0:
+        _queue_new_visitor(
+            turn, "A serious visitor started talking to your profile agent",
             f"Language: {turn.lang}\nFirst message: {turn.text[:500]}\n"
             "Open the admin dashboard to take over, or the agent will record and classify the request.")
     turn.intake.setdefault("initial_message", turn.text[:500])
@@ -421,6 +434,13 @@ def _route_turn(turn: _Turn) -> ConversationOutcome:
         return ConversationOutcome(reply=svc.forbidden_reply(turn.lang), state=turn.state)
     if turn.state.get("awaiting_confirmation"):
         return _handle_confirmation(turn)
+    if turn.state.get("lead_id") and svc.confirmation(turn.text) == "yes":
+        # Parallel/retried confirmation of an already-created lead.
+        return ConversationOutcome(
+            reply=("طلبك وصل لإيبان من قبل، ما في داعي ترسله مرة تانية."
+                   if turn.lang == "ar" else
+                   "Your request already reached Eban; no need to send it again."),
+            state=turn.state, lead_created=True)
     if turn.state.get("intake_field"):
         return _handle_intake_field(turn)
     if turn.state.get("pending_intake_offer"):
@@ -438,7 +458,12 @@ def _route_turn(turn: _Turn) -> ConversationOutcome:
 def _fallback_answer(prepared, suffix, lang):
     answer = (prepared or {}).get("fallback")
     if answer:
-        return answer + suffix
+        # Final choke point: deterministic fallback (FAQ/CMS excerpt)
+        # passes the same commitment check as provider output. The
+        # suffix (intake summary/offer) is code-generated, not checked.
+        answer = agent_brain.sanitize_reply(answer, lang)
+        if answer:
+            return answer + suffix
     answer = ("ما عندي جواب منشور عن هاد السؤال، وما بدي أخترع. بقدر أستلم طلبك أو سؤالك وأوصله لإيبان — اكتب «بدي أطلب مشروع»."
               if lang == "ar" else
               "I don't have a published answer for that and won't invent one. I can record your request for Eban — write 'I want to request a project'.")
@@ -448,11 +473,20 @@ def _fallback_answer(prepared, suffix, lang):
     return answer + suffix
 
 
+def _state_version(state) -> int:
+    value = (state or {}).get("_v")
+    return value if isinstance(value, int) else 0
+
+
 def _finalize(db, session, visitor_msg, reply, lang, state,
               lead_created=False, client_message_id=None,
-              drop_reply_if_not_agent=False):
+              drop_reply_if_not_agent=False, expected_version=None):
     if session.mode == "agent":
-        session.state = state
+        current_version = _state_version(session.state)
+        if expected_version is None or current_version == expected_version:
+            session.state = {**state, "_v": current_version + 1}
+        # else: another worker advanced the conversation while this turn
+        # was in flight; keep its newer state instead of clobbering it.
     elif drop_reply_if_not_agent:
         reply = None
     reply_msg = add_message(db, session, "agent", reply) if reply else None
@@ -505,27 +539,29 @@ def _apply_tool_effects(db, session, outcome, lang, notify_owner) -> None:
         if last is None or now - last >= timedelta(minutes=10):
             reason = next(e.get("reason") for e in effects
                           if e.get("type") == "request_handoff")
-            notify_owner(
+            queued = notify_owner(
                 db,
                 "Visitor requested handoff in your profile agent chat",
                 f"Session #{session.id} ({lang}), reason: {reason}. "
                 "Open the admin dashboard to take over; the agent has not "
                 "submitted anything or changed the session mode.")
-            state["last_handoff_notified_at"] = now.isoformat()
+            if queued:
+                state["last_handoff_notified_at"] = now.isoformat()
     outcome.state = state
 
 
-def _complete_prepared(db, session, visitor_msg, outcome, lang, notify_owner=enqueue_owner):
+def _complete_prepared(db, session, visitor_msg, outcome, lang, notify_owner=enqueue_owner,
+                       base_version=0):
     """End the DB transaction before any provider call, then reload rows."""
     session_id, visitor_message_id = session.id, visitor_msg.id
-    session.state = outcome.state
+    session.state = {**outcome.state, "_v": base_version + 1}
     if visitor_msg.client_message_id:
         visitor_msg.response_payload = {
             "status": "processing",
             "started_at": datetime.now(UTC).isoformat(),
             "fallback": (outcome.prepared or {}).get("fallback"),
             "suffix": outcome.prepared_suffix,
-            "state": outcome.state,
+            "state": {**outcome.state, "_v": base_version + 1},
             "language": lang,
         }
     db.commit()
@@ -553,12 +589,41 @@ def _complete_prepared(db, session, visitor_msg, outcome, lang, notify_owner=enq
     return session, visitor_msg
 
 
+# One in-process lock per agent session serializes turns of the same
+# conversation (state transitions, intake, lead creation) so parallel
+# messages cannot interleave or double-create a lead. Multi-worker
+# deployments additionally get the optimistic _v state check in
+# _finalize; the lock covers the single-container Compose deployment.
+_SESSION_LOCKS: dict[int, threading.Lock] = {}
+_SESSION_LOCKS_GUARD = threading.Lock()
+
+
+def _session_lock(session_id: int) -> threading.Lock:
+    with _SESSION_LOCKS_GUARD:
+        if len(_SESSION_LOCKS) > 4096:
+            for key in [k for k, lock in _SESSION_LOCKS.items() if not lock.locked()]:
+                del _SESSION_LOCKS[key]
+        return _SESSION_LOCKS.setdefault(session_id, threading.Lock())
+
+
 def send_message(db: Session, command: MessageCommand, ip: str, *,
                  notify_new_visitor: Notify = enqueue_new_visitor,
                  notify_owner: Notify = enqueue_owner) -> dict:
     if not settings.agent_enabled:
         raise HTTPException(status_code=503, detail="Agent is disabled")
+    if not (command.content or "").strip():
+        raise HTTPException(status_code=422, detail="Message must not be empty")
     session = get_session(db, command.session_token)
+    with _session_lock(session.id):
+        db.refresh(session)
+        return _send_message_locked(db, command, ip, session,
+                                    notify_new_visitor, notify_owner)
+
+
+def _send_message_locked(db: Session, command: MessageCommand, ip: str,
+                         session: AgentSession,
+                         notify_new_visitor: Notify,
+                         notify_owner: Notify) -> dict:
     duplicate = _duplicate_result(db, session.id, command.client_message_id)
     if duplicate is not None and "_stale_visitor_message_id" in duplicate:
         visitor_msg = db.get(AgentMessage, duplicate["_stale_visitor_message_id"])
@@ -566,10 +631,12 @@ def send_message(db: Session, command: MessageCommand, ip: str, *,
         lang = payload.get("language") or session.language
         prepared = {"fallback": payload.get("fallback")}
         reply = _fallback_answer(prepared, payload.get("suffix") or "", lang)
+        stale_state = payload.get("state") or dict(session.state or {})
         return _finalize(db, session, visitor_msg, reply, lang,
-                         payload.get("state") or dict(session.state or {}),
+                         stale_state,
                          client_message_id=command.client_message_id,
-                         drop_reply_if_not_agent=True)
+                         drop_reply_if_not_agent=True,
+                         expected_version=_state_version(stale_state))
     if duplicate is not None:
         return duplicate
     count = _enforce_limits(db, session, ip)
@@ -582,6 +649,7 @@ def send_message(db: Session, command: MessageCommand, ip: str, *,
                                 detail="Message is still being processed; retry shortly.")
         return duplicate
     state = dict(session.state or {})
+    base_version = _state_version(state)
     turn = _Turn(db=db, session=session, text=text, lang=lang, state=state,
                  intake=dict(state.get("intake") or {}), visitor_count=count,
                  visitor_message=visitor_msg, notify_new_visitor=notify_new_visitor,
@@ -590,12 +658,17 @@ def send_message(db: Session, command: MessageCommand, ip: str, *,
     outcome = None
     try:
         outcome = _route_turn(turn)
+        expected_version = base_version
         if outcome.prepared is not None:
-            session, visitor_msg = _complete_prepared(db, session, visitor_msg, outcome, lang, notify_owner)
+            session, visitor_msg = _complete_prepared(
+                db, session, visitor_msg, outcome, lang, notify_owner,
+                base_version=base_version)
+            expected_version = base_version + 1
         return _finalize(db, session, visitor_msg, outcome.reply, lang,
                          outcome.state, lead_created=outcome.lead_created,
                          client_message_id=command.client_message_id,
-                         drop_reply_if_not_agent=outcome.prepared is not None)
+                         drop_reply_if_not_agent=outcome.prepared is not None,
+                         expected_version=expected_version)
     except HTTPException:
         db.rollback()
         raise
@@ -610,4 +683,5 @@ def send_message(db: Session, command: MessageCommand, ip: str, *,
         reply = _fallback_answer(outcome.prepared, outcome.prepared_suffix, lang)
         return _finalize(db, fresh_session, fresh_visitor_msg, reply, lang, outcome.state,
                          client_message_id=command.client_message_id,
-                         drop_reply_if_not_agent=True)
+                         drop_reply_if_not_agent=True,
+                         expected_version=base_version + 1)

@@ -45,7 +45,7 @@ export type ContentRecordResponse = { "id"?: number | null; "slug"?: string | nu
 
 export type CustomPageInput = { "slug"?: string | null; "title": string; "title_ar"?: string; "excerpt"?: string; "excerpt_ar"?: string; "blocks"?: Array<Record<string, unknown>>; "status"?: string; "show_in_navigation"?: boolean; "navigation_label"?: string; "navigation_label_ar"?: string; "navigation_order"?: number; "seo_title"?: string; "seo_description"?: string; "social_image_media_id"?: number | null }
 
-export type DashboardCounts = { "projects": number; "published_projects": number; "draft_projects": number; "articles": number; "published_articles": number; "research": number; "messages": number; "unread_messages": number; "media": number; "pages": number; "published_pages": number; [key: string]: unknown }
+export type DashboardCounts = { "projects": number; "published_projects": number; "draft_projects": number; "articles": number; "published_articles": number; "research": number; "messages": number; "unread_messages": number; "media": number; "pages": number; "published_pages": number; "navigation_pages": number; [key: string]: unknown }
 
 export type DashboardResponse = { "counts": DashboardCounts; "profile_completion": ProfileCompletion; "recent_activities": Array<ActivityRecord>; "recent_projects": Array<ContentRecordResponse>; "recent_articles": Array<ContentRecordResponse>; [key: string]: unknown }
 

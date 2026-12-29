@@ -31,6 +31,13 @@ export const formatDate = (value: string | undefined, language: Language): strin
   const date = new Date(value)
   return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat(language === 'ar' ? 'ar' : 'en', { dateStyle: 'medium' }).format(date)
 }
+/** Localised label for the stored English project_status values. */
+export const projectStatusLabel = (status: unknown, language: Language): string => {
+  const value = typeof status === 'string' ? status : ''
+  if (language !== 'ar') return value
+  return ({ Completed: 'مكتمل', 'In progress': 'قيد التنفيذ', Maintained: 'قيد الصيانة', Archived: 'مؤرشف' } as Record<string, string>)[value] || value
+}
+
 export const readingMinutes = (item: Record<string, unknown>, language: Language): number => {
   const text = localized(item, 'content', language) || localized(item, 'excerpt', language)
   const words = text.trim() ? text.trim().split(/\s+/).length : 0

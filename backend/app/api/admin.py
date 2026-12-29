@@ -3,6 +3,7 @@ from urllib.parse import urlparse
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import desc, func, or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_admin
@@ -17,7 +18,6 @@ from app.models import (
     Education,
     Experience,
     MediaAsset,
-    Profile,
     Project,
     ResearchItem,
     Skill,
@@ -49,6 +49,7 @@ from app.schemas.responses import (
 from app.services.content import (
     create_record,
     delete_record,
+    get_or_create_profile,
     list_query,
     log_activity,
     not_deleted,
@@ -57,6 +58,7 @@ from app.services.content import (
     serialize_many,
     update_record,
 )
+from app.services.content import get_profile as _get_profile_row
 from app.services.content import restore_record as _restore_record
 from app.services.content import restore_revision as _restore_revision
 
@@ -136,11 +138,14 @@ def dashboard(db: Session = Depends(get_db)):
         "media": _count(MediaAsset),
         "pages": _count(CustomPage),
         "published_pages": _count(CustomPage, CustomPage.status == "published"),
+        "navigation_pages": _count(
+            CustomPage, CustomPage.status == "published", CustomPage.show_in_navigation.is_(True)
+        ),
     }
     activities = db.query(ActivityLog).order_by(ActivityLog.created_at.desc()).limit(8).all()
     recent_projects = not_deleted(db.query(Project), Project).order_by(desc(Project.created_at)).limit(5).all()
     recent_articles = not_deleted(db.query(Article), Article).order_by(desc(Article.created_at)).limit(5).all()
-    profile = db.query(Profile).first()
+    profile = _get_profile_row(db)
     avatar_exists = bool(profile and profile.avatar_media_id and db.get(MediaAsset, profile.avatar_media_id))
     cv_exists = bool(profile and profile.cv_media_id and db.get(MediaAsset, profile.cv_media_id))
     published_case_study = published(db.query(Project), Project).filter(
@@ -187,22 +192,12 @@ def dashboard(db: Session = Depends(get_db)):
 
 @router.get("/profile", response_model=ProfileResponse, response_model_exclude_unset=True)
 def get_profile(db: Session = Depends(get_db)):
-    profile = db.query(Profile).first()
-    if not profile:
-        profile = Profile()
-        db.add(profile)
-        db.commit()
-        db.refresh(profile)
-    return serialize(profile, db)
+    return serialize(get_or_create_profile(db), db)
 
 
 @router.put("/profile", response_model=ProfileResponse, response_model_exclude_unset=True)
 def update_profile(payload: ProfileInput, db: Session = Depends(get_db), admin: AdminUser = Depends(get_current_admin)):
-    profile = db.query(Profile).first()
-    if not profile:
-        profile = Profile()
-        db.add(profile)
-        db.flush()
+    profile = get_or_create_profile(db)
     _validate_media_refs(db, payload)
     for key, value in payload.model_dump(exclude_unset=True).items():
         setattr(profile, key, value)
@@ -430,16 +425,37 @@ class SettingsInput(BaseModel):
 
 @router.put("/settings", response_model=SettingsResponse, response_model_exclude_unset=True)
 def update_settings(payload: SettingsInput, db: Session = Depends(get_db), admin: AdminUser = Depends(get_current_admin)):
+    # Partial PUT merges section fields: sending only
+    # {"general": {"website_title": "x"}} must not wipe the other
+    # general fields back to schema defaults.
     for key, value in payload.model_dump(exclude_unset=True).items():
         if value is None:
             continue
         setting = db.query(WebsiteSetting).filter(WebsiteSetting.key == key).first()
         if setting:
-            setting.value = value
+            merged = dict(setting.value) if isinstance(setting.value, dict) else {}
+            merged.update(value)
+            setting.value = merged
         else:
             db.add(WebsiteSetting(key=key, value=value))
     log_activity(db, "updated", "settings", None, f"Website settings updated by {admin.email}")
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        # A parallel first-write created the section row; merge into it.
+        db.rollback()
+        for key, value in payload.model_dump(exclude_unset=True).items():
+            if value is None:
+                continue
+            setting = db.query(WebsiteSetting).filter(WebsiteSetting.key == key).first()
+            if setting:
+                merged = dict(setting.value) if isinstance(setting.value, dict) else {}
+                merged.update(value)
+                setting.value = merged
+            else:
+                db.add(WebsiteSetting(key=key, value=value))
+        log_activity(db, "updated", "settings", None, f"Website settings updated by {admin.email}")
+        db.commit()
     return {item.key: item.value for item in db.query(WebsiteSetting).all()}
 
 

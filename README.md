@@ -1,27 +1,28 @@
 # MY_PROFILE — Personal Portfolio & Full-Stack CMS
 
-A full-stack portfolio and content management system built with **React 18 + TypeScript + Vite** and **FastAPI + SQLAlchemy + Alembic**, using SQLite for local development and PostgreSQL via Docker Compose for deployment.
+A full-stack portfolio and content management system built with **React 18 + TypeScript + Vite 7** and **FastAPI + SQLAlchemy + Alembic**, using SQLite for local development and PostgreSQL via Docker Compose for deployment.
 
 The CMS lets the owner manage projects, research, articles, skills, experience, education, media, messages, website settings, and custom public pages without editing React source files for each content update.
 
-> This archive intentionally excludes `node_modules`, Python virtual environments, local databases, uploaded files, and secrets. No npm installation was performed while preparing this archive.
 
 ## Features
 
 - Public portfolio: Home, About, Projects, Research, Blog, Skills, Contact, and detail pages.
 - Bilingual English/Arabic content with language-specific `/en/...` and `/ar/...` routes, RTL/LTR document direction (English default), the dark copper visual identity with self-hosted fonts, and responsive layouts.
-- Protected admin CMS with real database statistics, profile completion checks, CRUD for content, media reuse, contact inbox, settings, and password change.
+- Protected admin CMS with real database statistics, profile completion checks, CRUD for content, media reuse, contact inbox, settings, password change, and optional TOTP MFA for the admin account.
+- Profile agent: a bilingual visitor chat that answers from published CMS content and owner-approved persona knowledge, records and classifies client requests as leads for the owner's decision, and never promises a price, deadline, or acceptance. An OpenAI-compatible LLM provider is optional and off by default; deterministic answers work without any provider key.
 - Dynamic custom Page Builder: create bilingual pages from safe content blocks, preview before publishing, set SEO metadata, and optionally add them to public navigation.
 - Case-study fields for projects: problem, solution, contribution, architecture, engineering decisions, challenges, and results.
 - FastAPI REST API, HttpOnly admin cookie, Argon2 password hashing, server-side authorization, database-backed rate limiting, upload validation, request IDs, and activity log.
 - Alembic migrations; application startup does not mutate the database schema.
-- Dynamic sitemap with published content and language alternates, robots.txt, JSON-LD metadata, and Open Graph metadata.
-- Docker Compose deployment with PostgreSQL, Nginx, health checks, migration-on-startup, and persistent volumes.
+- Dynamic sitemap with published content and language alternates, robots.txt, an RSS feed of published articles (`/feed.xml`), JSON-LD metadata, and Open Graph metadata.
+- Prerendered static shells for the 7 public routes in both languages (14 shells with correct lang/title/description/canonical/hreflang), plus a post-deploy script that prerenders published detail pages from the running API.
+- Docker Compose deployment with PostgreSQL, Nginx, health checks for all services, bounded container logging, and persistent volumes. The backend container entrypoint applies Alembic migrations before starting Uvicorn; the API process itself never mutates the schema at startup.
 
 ## Requirements
 
 - Python 3.11+ (Docker image uses Python 3.12)
-- Node.js LTS compatible with Vite 5 and npm
+- Node.js 22 LTS (the version used by CI and the frontend Docker image; Vite 7 requires Node 20.19+ or 22.12+) and npm
 - Docker Desktop for the Compose deployment
 
 ## Local development (Windows PowerShell)
@@ -154,18 +155,29 @@ After the stack is healthy, prerender published detail pages with
 
 ## Testing
 
-Backend:
+CI (`.github/workflows/ci.yml`) runs six jobs on push/pull request:
+backend (ruff + mypy, pytest with coverage, API-contract check, offline
+agent evaluation, migration upgrade/downgrade/upgrade, pip-audit),
+postgres-migrations (migrations and the full suite on PostgreSQL),
+frontend (typecheck, build, prerender, accessibility check, npm audit),
+e2e (seeded smoke test against the running backend and frontend preview),
+docker (both images build), and compose (the full stack starts healthy
+and passes header/feed/agent checks).
+
+Locally:
 
 ```powershell
 cd backend
 python -m pytest -q
+python ..\scripts\agent_eval.py
 ```
-
-Frontend production build:
 
 ```powershell
 cd frontend
+npm run typecheck
 npm run build
+npm run prerender
+npm run test:a11y
 ```
 
 Also perform browser QA on mobile and desktop in both languages, covering authentication, media upload, publishing, navigation, contact form, network failures, and keyboard accessibility.
@@ -174,13 +186,14 @@ Also perform browser QA on mobile and desktop in both languages, covering authen
 
 - Public pages update title, description, canonical, hreflang, Open Graph, and applicable JSON-LD metadata.
 - FastAPI generates a sitemap for the public routes and published content only. `robots.txt` allows `/api/v1/public/` for crawlers while discouraging admin, auth, and other API routes.
-- The current frontend is a React SPA. It does not implement SSR or route-by-route static HTML prerendering; client-side metadata is not a full replacement for server rendering. SSR/Prerendering should be a separately tested deployment milestone if search discoverability is critical.
+- The frontend is a React SPA with prerendered static shells: the build prerenders the 7 public routes in English and Arabic (14 shells), and `scripts/prerender-postdeploy.sh` prerenders published detail pages after deployment. There is no SSR; content itself hydrates in the browser.
 - Lazy image loading is used in main content views, but automatic server-side WebP/AVIF conversion and full image compression are not enabled by default.
-- No claim is made that Lighthouse or Core Web Vitals have been measured on real devices as part of this archive.
+- No claim is made that Lighthouse or Core Web Vitals have been measured on real devices.
 
 ## External integrations / not enabled by default
 
-- SMTP provider for sending email from the server.
+- SMTP provider for sending email from the server (notification outbox is built in; it stays disabled until SMTP settings are provided).
+- Optional LLM provider for the profile agent (off by default; deterministic answers need no key).
 - Email-based password reset (authenticated password change is available).
 - Scheduled article publication.
 - S3-compatible object storage (local filesystem/Docker volume is used).
@@ -201,9 +214,12 @@ Also perform browser QA on mobile and desktop in both languages, covering authen
 
 ```text
 My_Profile/
-├── backend/       # FastAPI, SQLAlchemy models, Alembic migrations, tests
-├── frontend/      # React pages, layouts, CMS, styles
-├── scripts/       # Backup utility
+├── backend/            # FastAPI app, SQLAlchemy models, Alembic migrations, tests
+│   └── agent_knowledge/  # Owner-approved persona + agent eval cases
+├── frontend/           # React pages, layouts, CMS, styles, prerender scripts
+├── scripts/            # Backup/restore, prerender-postdeploy, agent eval, API contract
+├── docs/               # Operations, API contract, profile-agent and setup guides
+├── .github/workflows/  # CI (six jobs)
 ├── docker-compose.yml
 ├── .env.example
 ├── README.md

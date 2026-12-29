@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.models import AgentMessage, AgentSession
-from app.services.content import rate_limit_exceeded, record_rate_limit_hit
+from app.services.content import try_acquire_rate_limit
 from app.services.notifications import enqueue_notification
 
 
@@ -44,11 +44,10 @@ def add_message(db, session, role, content, channel="text", client_message_id=No
 def enqueue_new_visitor(db, subject, body):
     """Queue a new-visitor email subject to a global throttle."""
     key = hash_value("agent-new-visitor-email")
-    if rate_limit_exceeded(db, "agent_new_visitor_email", key,
-                           limit=settings.agent_new_visitor_email_limit,
-                           window_seconds=settings.agent_new_visitor_email_window_seconds):
+    if try_acquire_rate_limit(
+            db, [("agent_new_visitor_email", key,
+                  settings.agent_new_visitor_email_limit,
+                  settings.agent_new_visitor_email_window_seconds)],
+            commit=False) is None:
         return None
-    record_rate_limit_hit(db, "agent_new_visitor_email", key,
-                          window_seconds=settings.agent_new_visitor_email_window_seconds,
-                          commit=False)
     return enqueue_notification(db, "new_visitor", subject, body)

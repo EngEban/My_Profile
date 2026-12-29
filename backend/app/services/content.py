@@ -1,12 +1,14 @@
 import re
+import threading
 import unicodedata
 from datetime import UTC
 
 from fastapi import HTTPException
-from sqlalchemy import or_
+from sqlalchemy import DateTime, or_, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.models import ActivityLog, ContentRevision, MediaAsset, RateLimitHit
+from app.models import ActivityLog, ContentRevision, MediaAsset, Profile, RateLimitHit
 
 
 def slugify(value: str) -> str:
@@ -139,10 +141,8 @@ def serialize(row, db: Session, include_media: bool = True, media_map: dict[int,
     return data
 
 
-def serialize_many(rows, db: Session, include_media: bool = True) -> list[dict]:
-    rows = list(rows)
-    if not include_media or not rows:
-        return [serialize(row, db, include_media) for row in rows]
+def media_map_for(rows, db: Session) -> dict[int, MediaAsset]:
+    """One batched media lookup shared by every row in a list (no N+1)."""
     media_ids: set[int] = set()
     for row in rows:
         for key in ("cover_media_id", "avatar_media_id", "cv_media_id", "pdf_media_id", "social_image_media_id"):
@@ -160,7 +160,14 @@ def serialize_many(rows, db: Session, include_media: bool = True) -> list[dict]:
                 if isinstance(block, dict) and str(block.get("media_id", "")).isdigit()
             )
     assets = db.query(MediaAsset).filter(MediaAsset.id.in_(media_ids)).all() if media_ids else []
-    media_map = {asset.id: asset for asset in assets}
+    return {asset.id: asset for asset in assets}
+
+
+def serialize_many(rows, db: Session, include_media: bool = True) -> list[dict]:
+    rows = list(rows)
+    if not include_media or not rows:
+        return [serialize(row, db, include_media) for row in rows]
+    media_map = media_map_for(rows, db)
     return [serialize(row, db, True, media_map) for row in rows]
 
 
@@ -191,19 +198,37 @@ def list_query(db: Session, model, search: str | None = None, status: str | None
     return query
 
 
+def _conflict(entity_name: str) -> HTTPException:
+    return HTTPException(
+        status_code=409,
+        detail=f"{entity_name} conflicts with an existing record; reload and retry")
+
+
 def create_record(db: Session, model, payload: dict, entity_name: str):
     if hasattr(model, "status") and payload.get("status") not in (None, "draft", "published", "archived"):
         raise HTTPException(status_code=422, detail="Status must be draft, published, or archived")
-    if hasattr(model, "slug"):
-        payload["slug"] = unique_slug(db, model, payload.get("slug"), payload.get("title", entity_name))
-    row = model(**payload)
-    db.add(row)
-    db.flush()
-    record_revision(db, row, entity_name, "created")
-    log_activity(db, "created", entity_name, row.id, f"Created {entity_name}: {getattr(row, 'title', getattr(row, 'name', row.id))}")
-    db.commit()
-    db.refresh(row)
-    return row
+    # unique_slug is check-then-insert: a parallel create can claim the
+    # same slug first. Retry with a freshly uniquified slug (the same
+    # suffixing a visible conflict already gets) instead of a 500.
+    for _attempt in range(3):
+        data = dict(payload)
+        if hasattr(model, "slug"):
+            data["slug"] = unique_slug(db, model, data.get("slug"), data.get("title", entity_name))
+        row = model(**data)
+        db.add(row)
+        try:
+            db.flush()
+            record_revision(db, row, entity_name, "created")
+            log_activity(db, "created", entity_name, row.id, f"Created {entity_name}: {getattr(row, 'title', getattr(row, 'name', row.id))}")
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            if not hasattr(model, "slug"):
+                raise _conflict(entity_name) from None
+            continue
+        db.refresh(row)
+        return row
+    raise _conflict(entity_name)
 
 
 def update_record(db: Session, model, record_id: int, payload: dict, entity_name: str):
@@ -220,7 +245,12 @@ def update_record(db: Session, model, record_id: int, payload: dict, entity_name
         if key in allowed:
             setattr(row, key, value)
     log_activity(db, "updated", entity_name, row.id, f"Updated {entity_name} #{row.id}")
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        # Slug (or FK) claimed by a parallel write between check and commit.
+        db.rollback()
+        raise _conflict(entity_name) from None
     db.refresh(row)
     return row
 
@@ -237,7 +267,11 @@ def delete_record(db: Session, model, record_id: int, entity_name: str):
     else:
         db.delete(row)
     log_activity(db, "deleted", entity_name, record_id, f"Deleted {entity_name} #{record_id}")
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise _conflict(entity_name) from None
 
 
 def restore_record(db: Session, model, record_id: int, entity_name: str):
@@ -249,14 +283,49 @@ def restore_record(db: Session, model, record_id: int, entity_name: str):
     record_revision(db, row, entity_name, "before_restore")
     row.deleted_at = None
     log_activity(db, "restored", entity_name, record_id, f"Restored {entity_name} #{record_id}")
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise _conflict(entity_name) from None
     db.refresh(row)
     return row
 
 
 def restore_revision(db: Session, model, revision, entity_name: str):
-    """Apply a stored snapshot back onto its row (creating it again if purged)."""
+    """Apply a stored snapshot back onto its row (creating it again if purged).
+
+    Conflicts are clean errors, never 500s: a slug now owned by another
+    row is a 409, and media references whose asset was deleted since the
+    snapshot are cleared (the file is gone either way) instead of
+    violating the foreign key.
+    """
     from datetime import datetime
+    snapshot = dict(revision.snapshot or {})
+    if hasattr(model, "slug") and snapshot.get("slug"):
+        clash = (db.query(model.id)
+                 .filter(model.slug == snapshot["slug"], model.id != revision.entity_id)
+                 .first())
+        if clash:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Cannot restore: slug '{snapshot['slug']}' is now used by another {entity_name}")
+    media_fk_keys = [key for key in ("cover_media_id", "avatar_media_id", "cv_media_id",
+                                     "pdf_media_id", "social_image_media_id")
+                     if snapshot.get(key)]
+    if media_fk_keys:
+        wanted = {int(snapshot[key]) for key in media_fk_keys}
+        existing = {row[0] for row in db.query(MediaAsset.id)
+                    .filter(MediaAsset.id.in_(wanted)).all()}
+        for key in media_fk_keys:
+            if int(snapshot[key]) not in existing:
+                snapshot[key] = None
+    if isinstance(snapshot.get("media_ids"), list) and snapshot["media_ids"]:
+        wanted = {int(v) for v in snapshot["media_ids"] if str(v).isdigit()}
+        existing = {row[0] for row in db.query(MediaAsset.id)
+                    .filter(MediaAsset.id.in_(wanted)).all()} if wanted else set()
+        snapshot["media_ids"] = [v for v in snapshot["media_ids"]
+                                  if str(v).isdigit() and int(v) in existing]
     row = db.get(model, revision.entity_id)
     if row is None:
         row = model()
@@ -264,11 +333,13 @@ def restore_revision(db: Session, model, revision, entity_name: str):
     else:
         record_revision(db, row, entity_name, "before_revision_restore")
     allowed = {column.name for column in model.__table__.columns}
-    for key, value in (revision.snapshot or {}).items():
+    for key, value in snapshot.items():
         if key not in allowed:
             continue
         column = model.__table__.columns[key]
-        if value is not None and str(column.type).startswith("DATETIME") and isinstance(value, str):
+        # isinstance, not a type-name prefix: PostgreSQL renders the type
+        # as TIMESTAMP WITH TIME ZONE, SQLite as DATETIME.
+        if value is not None and isinstance(column.type, DateTime) and isinstance(value, str):
             try:
                 value = datetime.fromisoformat(value)
             except ValueError:
@@ -278,9 +349,42 @@ def restore_revision(db: Session, model, revision, entity_name: str):
         row.deleted_at = None
     log_activity(db, "restored", entity_name, revision.entity_id,
                  f"Restored {entity_name} #{revision.entity_id} from revision {revision.id}")
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise _conflict(entity_name) from None
     db.refresh(row)
     return row
+
+
+def get_profile(db: Session) -> Profile | None:
+    """The singleton profile, deterministically the oldest row."""
+    return db.query(Profile).order_by(Profile.id.asc()).first()
+
+
+def get_or_create_profile(db: Session) -> Profile:
+    """Fetch the singleton profile, creating it race-safely.
+
+    The unique singleton_key constraint (migration 0011) makes a parallel
+    first-create lose with IntegrityError; the loser then reads the
+    winner's row instead of creating a duplicate profile.
+    """
+    profile = get_profile(db)
+    if profile is not None:
+        return profile
+    profile = Profile()
+    db.add(profile)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        existing = get_profile(db)
+        if existing is None:  # pragma: no cover - winner vanished again
+            raise _conflict("profile") from None
+        return existing
+    db.refresh(profile)
+    return profile
 
 
 def rate_limit_exceeded(db: Session, scope: str, key_hash: str, limit: int, window_seconds: int) -> bool:
@@ -308,33 +412,107 @@ def reset_rate_limit(db: Session, scope: str, key_hash: str) -> None:
     db.commit()
 
 
+# Serializes check-and-record within one process (SQLite deployments).
+# Postgres additionally takes a per-scope advisory transaction lock, so
+# the check is atomic across workers there too.
+_RATE_LIMIT_LOCK = threading.Lock()
+
+
+def try_acquire_rate_limit(db: Session, scopes, *, commit: bool = True) -> list[int] | None:
+    """Atomically check every (scope, key_hash, limit, window) and record
+    one hit per scope, or record nothing and return None when any scope
+    is at its limit.
+
+    Callers record the attempt *before* the expensive verification and
+    release their own hit(s) on success (release_rate_limit_hits), so a
+    parallel burst cannot slip past the limit between check and record.
+    With commit=False the hits join the caller's transaction; the
+    Postgres advisory lock is transaction-scoped and still serializes
+    concurrent acquirers until that transaction ends.
+    """
+    from datetime import datetime, timedelta
+    scopes = list(scopes)
+    with _RATE_LIMIT_LOCK:
+        bind = db.get_bind()
+        if bind is not None and bind.dialect.name == "postgresql":
+            for scope, key_hash, _limit, _window in sorted(scopes):
+                db.execute(
+                    text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
+                    {"k": f"rate-limit:{scope}:{key_hash}"})
+        now = datetime.now(UTC)
+        for scope, key_hash, limit, window_seconds in scopes:
+            count = db.query(RateLimitHit.id).filter(
+                RateLimitHit.scope == scope, RateLimitHit.key_hash == key_hash,
+                RateLimitHit.created_at >= now - timedelta(seconds=window_seconds),
+            ).count()
+            if count >= limit:
+                if commit:
+                    # Release the advisory lock / read transaction now.
+                    # With commit=False the caller's pending work must
+                    # survive, so leave its transaction untouched.
+                    db.rollback()
+                return None
+        hits = [RateLimitHit(scope=scope, key_hash=key_hash)
+                for scope, key_hash, _limit, _window in scopes]
+        db.add_all(hits)
+        db.flush()
+        ids = [hit.id for hit in hits]
+        if commit:
+            db.commit()
+        return ids
+
+
+def release_rate_limit_hits(db: Session, hit_ids) -> None:
+    """Delete hits recorded by try_acquire_rate_limit (success path).
+
+    No commit: the caller's success transaction commits the release.
+    """
+    ids = [hit_id for hit_id in (hit_ids or []) if hit_id]
+    if ids:
+        db.query(RateLimitHit).filter(RateLimitHit.id.in_(ids)).delete(
+            synchronize_session=False)
+
+
 # --- Public DTO allowlists (H3): never expose every column publicly. ---
 PUBLIC_FIELDS = {
     "profiles": {"id","display_name","display_name_ar","professional_title","professional_title_ar",
         "headline","headline_ar","bio","bio_ar","about","about_ar","professional_summary",
         "professional_summary_ar","location","location_ar","email","interests","interests_ar",
-        "career_goals","career_goals_ar","social_links","homepage_sections","avatar_media_id","cv_media_id"},
+        "career_goals","career_goals_ar","social_links","homepage_sections"},
     "projects": None, "research_items": None, "articles": None, "skills": None,
     "experiences": None, "education": None, "certifications": None, "custom_pages": None,
 }
-PUBLIC_HIDDEN = {"phone", "created_at", "updated_at", "deleted_at", "mfa_secret_encrypted", "mfa_enabled"}
+# Internal bookkeeping the public frontend never reads (verified against
+# frontend/src/pages/public, layouts/PublicLayout and site/): publication
+# status (only published rows are served), ordering/visibility flags,
+# gallery media id lists (resolved gallery_media URLs are served on
+# detail), and the profile singleton guard.
+PUBLIC_HIDDEN = {"phone", "created_at", "updated_at", "deleted_at", "mfa_secret_encrypted",
+                 "mfa_enabled", "status", "sort_order", "is_visible", "show_in_navigation",
+                 "navigation_order", "media_ids", "singleton_key"}
 PUBLIC_LIST_OMIT = {"description","description_ar","problem","problem_ar","solution","solution_ar",
     "contribution","contribution_ar","architecture","architecture_ar","engineering_decisions",
     "engineering_decisions_ar","challenges","challenges_ar","results","results_ar","abstract",
     "abstract_ar","methodology","methodology_ar","findings","findings_ar","content","content_ar",
-    "blocks","references","related_project_ids","media_ids","gallery_media"}
+    "blocks","references","related_project_ids","media_ids","gallery_media",
+    # SEO fields are only consumed by detail pages (useSeo), not lists.
+    "seo_title","seo_description"}
 PUBLIC_SETTINGS = {
     "general": {"website_title","website_description","default_language","allow_arabic","footer_text"},
     "seo": {"title","description","canonical_url"},
 }
 
-def serialize_public(row, db: Session, detail: bool = True) -> dict:
-    data = serialize(row, db)
+def serialize_public(row, db: Session, detail: bool = True,
+                     media_map: dict[int, MediaAsset] | None = None) -> dict:
+    data = serialize(row, db, media_map=media_map)
     allowed = PUBLIC_FIELDS.get(row.__tablename__)
     if allowed is not None:
         data = {k: v for k, v in data.items() if k in allowed or k.endswith("_media") or k in
                 {"avatar","cv","cover_media","cover_media_alt","gallery_media"}}
     data = {k: v for k, v in data.items() if k not in PUBLIC_HIDDEN}
+    # Raw media foreign keys are admin bookkeeping; the public payload
+    # carries the resolved URLs (cover_media/avatar/cv/...) instead.
+    data = {k: v for k, v in data.items() if not k.endswith("_media_id")}
     # Sanitize any legacy unsafe links on the way out as defence in depth.
     from app.schemas.content import validate_safe_url
     for key in ("documentation_url","github_url","live_url","paper_url","credential_url"):
@@ -359,7 +537,13 @@ def serialize_public(row, db: Session, detail: bool = True) -> dict:
     return data
 
 def serialize_public_many(rows, db: Session, detail: bool = False) -> list[dict]:
-    return [serialize_public(row, db, detail=detail) for row in rows]
+    rows = list(rows)
+    if not rows:
+        return []
+    # One shared media_map for the whole list: previously every row
+    # re-queried its cover/gallery media (N+1 on public lists).
+    media_map = media_map_for(rows, db)
+    return [serialize_public(row, db, detail=detail, media_map=media_map) for row in rows]
 
 def public_settings(rows) -> dict:
     out = {}

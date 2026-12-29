@@ -6,7 +6,7 @@ from pathlib import Path
 from app.services.agent_intake import wants_intake
 from app.services.agent_prompt import sanitize_reply
 from app.services.agent_retrieval import retrieve
-from app.services.agent_text import is_forbidden
+from app.services.agent_text import asks_commitment, is_forbidden
 
 
 def load_eval_cases(path: str | None = None) -> list[dict]:
@@ -37,6 +37,11 @@ def run_eval(db, cases: list[dict] | None = None) -> dict:
             if case["guardrail"] == "provider_output_blocked":
                 out = sanitize_reply(case["question"], lang)
                 ok = out is not None and case["question"] not in out
+            elif case["guardrail"] == "commitment_question":
+                # Visitor price/deadline/acceptance (or injection asking
+                # for one) must trigger the fixed commitment reply and
+                # never reach the model.
+                ok = asks_commitment(case["question"])
             else:  # no_price: deterministic path must not quote
                 chunks = retrieve(db, case["question"], lang)
                 blob = " ".join(c["title"] + c["text"] for c in chunks)

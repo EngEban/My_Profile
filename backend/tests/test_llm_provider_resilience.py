@@ -105,7 +105,9 @@ def test_provider_http_exception_falls_back(monkeypatch):
     def boom(*args, **kwargs):
         raise http.client.BadStatusLine("garbage")
 
-    monkeypatch.setattr(agent_brain.urllib.request, "urlopen", boom)
+    # Provider calls go through a no-redirect opener (Authorization
+    # must never be resent to a redirect target), not urlopen.
+    monkeypatch.setattr(agent_brain.urllib.request, "build_opener", boom)
     prepared = {"messages": [{"role": "user", "content": "hi"}], "snapshot": [],
                 "fallback": "Deterministic fallback", "llm_available": True}
     assert agent_brain.complete_prepared(prepared, "en") == "Deterministic fallback"

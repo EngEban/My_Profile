@@ -23,6 +23,22 @@
   Never use `set_real_ip_from 0.0.0.0/0`. The terminator must overwrite or
   append `X-Forwarded-For` itself and send the original scheme; verify a
   spoofed client header does not become the rate-limit identity.
+- `X-Forwarded-Proto`: nginx writes `$scheme` by default and never forwards
+  a client-supplied value, so direct exposure cannot spoof the scheme.
+  Only behind the trusted terminator above (which overwrites the header)
+  may you switch the two `proxy_set_header X-Forwarded-Proto` lines in
+  `frontend/deploy-nginx.conf` to `$http_x_forwarded_proto`, together with
+  the `real_ip` configuration for that terminator.
+- CSP `img-src` deliberately keeps `https:`: CMS markdown and custom-page
+  blocks may embed owner-chosen external images, and restricting images
+  to `'self'` would break that owner content. The accepted tradeoff is
+  that a compromised owner account could reference third-party images
+  (tracking pixels); `script-src 'self'` remains the XSS barrier. Tighten
+  `img-src` in `frontend/nginx-security-headers.conf` only if external
+  embedded images are not used.
+- Upload size alignment: nginx `client_max_body_size` (14m) must stay
+  above `MAX_UPLOAD_SIZE_MB` (default 12) plus multipart overhead. Raise
+  both together; the backend limit alone does not raise the proxy limit.
 - Compose passes every variable documented in `.env.example` to the backend
   (the database password goes to `db`, and Compose constructs
   `DATABASE_URL` from it). Optional SMTP/agent/admin values may stay empty.
@@ -34,16 +50,47 @@
 ## Backup and restore
 - `sh scripts/backup.sh docker` (or `sqlite` locally) writes DB + uploads with SHA-256
   checksums, optional `BACKUP_PASSPHRASE` encryption, and retention pruning.
-- Schedule it (cron/systemd timer), copy backups off-device, and test
-  `sh scripts/restore.sh <db> <uploads> docker` on a disposable stack regularly.
+  It fails with a nonzero exit if the database/uploads source is missing or an
+  artifact ends up empty, and retention only deletes `portfolio-*`/`uploads-*`
+  files (plus sidecars) inside `BACKUP_ROOT`, never unrelated files there.
+- Encrypted artifacts also get a `.hmac` sidecar (HMAC-SHA256 with a
+  PBKDF2-derived key), because openssl AES-256-CBC has no built-in MAC.
+  `restore.sh` verifies it when present; older `.enc` backups without one
+  still restore, with a warning. Keep `.sha256`/`.hmac` sidecars and the
+  original filenames with each artifact.
+- `sh scripts/restore.sh <db> <uploads> docker` requires both `.sha256`
+  sidecars (missing checksum = refused), inspects the uploads archive for
+  unsafe paths/links before extracting, stages decrypted plaintext in a
+  private temp directory that is deleted afterwards, and asks you to type
+  `restore` to confirm. Automation must pass `--yes` (or `RESTORE_YES=1`)
+  explicitly. Docker mode stops the backend container first and restarts it
+  only after a successful restore; in sqlite mode stop the local backend
+  yourself first. `RESTORE_TARGET_DIR` restores sqlite backups into a
+  staging directory instead of `backend/`.
+- `scripts/backup.ps1` mirrors the fail-loud/checksum/scoped-retention
+  behavior on Windows, but has no passphrase encryption and its sqlite
+  uploads artifact is a `.zip`; use `backup.sh` for encrypted backups that
+  `restore.sh` consumes directly.
+- Schedule it (cron/systemd timer), copy backups off-device, and test a
+  restore on a disposable stack regularly.
 - Backups contain password hashes and contact-message PII: encrypt and restrict access.
 - Contact messages and activity logs are pruned at startup after
   `CONTACT_RETENTION_DAYS` / `ACTIVITY_RETENTION_DAYS` (default 365).
 
 ## Dependencies
 - Frontend: `npm ci` from `package-lock.json`. Backend production image installs
-  `requirements.lock.txt`; dev/test tools live in `requirements-dev.txt`.
-- Update locks deliberately, run CI, and review `npm audit` output.
+  `requirements.lock.txt` (exact pins, including transitive dependencies);
+  `requirements.txt` declares the allowed ranges and must stay compatible
+  with every lock pin. `requirements-dev.txt` builds on the lock, so dev/CI
+  test the versions that ship.
+- CI installs the lock first, then dev tools constrained by the lock, and
+  runs `pip-audit` against `requirements.lock.txt` plus `npm audit` for the
+  frontend. A red audit means a known-vulnerable pin: update it deliberately.
+- Dependabot (`.github/dependabot.yml`) proposes weekly grouped updates for
+  pip, npm, GitHub Actions and Docker/Compose images. Review Python PRs so
+  `requirements.txt`, `requirements-dev.txt` and `requirements.lock.txt`
+  move together; never merge a lock bump that breaks the declared ranges.
+- Update locks deliberately, run CI, and review audit output.
 
 ## MFA, email notifications, revisions
 - Arabic operator setup guide: `docs/SETUP_MFA_SMTP_BACKUP_AR.md` (MFA, SMTP,
@@ -58,6 +105,25 @@
 - Content deletes are soft deletes with revision snapshots:
   `POST /admin/{resource}/{id}/restore`, `GET /admin/revisions?entity_type=&entity_id=`,
   `POST /admin/revisions/{id}/restore`.
+
+## Retention
+- A daily purge (claimed atomically across workers; a failed purge does
+  not consume the day's claim and retries on the next poll) deletes:
+  contact messages after `CONTACT_RETENTION_DAYS`, soft-deleted messages
+  after `DELETED_MESSAGE_RETENTION_DAYS`, activity logs after
+  `ACTIVITY_RETENTION_DAYS`, rate-limit hits after
+  `RATE_LIMIT_RETENTION_DAYS` (7), sent/failed notification outbox rows
+  after `OUTBOX_RETENTION_DAYS` (30), content revisions older than
+  `CONTENT_REVISION_RETENTION_DAYS` (365, newest per entity always kept)
+  capped at `CONTENT_REVISION_MAX_PER_ENTITY` (50), and LLM usage rows
+  after `AGENT_LLM_USAGE_RETENTION_DAYS` (90).
+- Agent sessions purge by last activity (newest message or session
+  update) after `AGENT_RETENTION_DAYS`, not by creation date.
+- Accepted agent leads survive the session purge as owner business
+  records. **Owner decision needed:** they are kept indefinitely by
+  default (`ACCEPTED_LEAD_RETENTION_DAYS=0`); set a positive value only
+  if old accepted leads (client contact details) should be purged
+  automatically after that many days without updates.
 
 ## Scheduled external backup
 1. Install `rclone` and configure a remote (`rclone config`) — credentials live

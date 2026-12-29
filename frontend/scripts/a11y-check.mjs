@@ -19,6 +19,10 @@ async function walk(dir) {
       for (const match of src.matchAll(/<button\b[^>]*>(?:\s*<[A-Z][A-Za-z]*\b[^>]*\/>\s*)<\/button>/g)) {
         if (!/aria-label=|title=/.test(match[0])) problems.push(`${path}: icon-only button without aria-label`)
       }
+      // Icon-only links need an accessible name too.
+      for (const match of src.matchAll(/<(?:a|Link)\b[^>]*>(?:\s*<[A-Z][A-Za-z]*\b[^>]*\/>\s*)<\/(?:a|Link)>/g)) {
+        if (!/aria-label=|title=/.test(match[0])) problems.push(`${path}: icon-only link without aria-label`)
+      }
       // External links opened in a new tab must not leak window.opener.
       for (const match of src.matchAll(/<(?:a|Link)\b[^>]*target=(?:"_blank"|' _blank'|\{'_blank'\}|\{"_blank"\})[^>]*>/g)) {
         if (!/rel=/.test(match[0])) problems.push(`${path}: target=_blank link without rel`)
@@ -50,10 +54,10 @@ try {
     if (lang === 'en' && html.includes('dir="rtl"')) problems.push('dist/en: unexpected dir=rtl')
   }
 } catch {
-  console.log('a11y: dist shells not found (run build + prerender first); source checks only')
+  problems.push('dist shells not found (run build + prerender before test:a11y)')
 }
 if (problems.length) {
   console.error('Accessibility check FAILED:\n' + problems.join('\n'))
   process.exit(1)
 }
-console.log('Accessibility check passed (img alt, icon buttons, external-link rel, tab order, clickable elements, shell lang/title/dir/meta)')
+console.log('Accessibility check passed (img alt, icon buttons/links, external-link rel, tab order, clickable elements, shell lang/title/dir/meta)')

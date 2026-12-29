@@ -1,7 +1,8 @@
 import asyncio
 import logging
 from contextlib import asynccontextmanager, suppress
-from datetime import datetime
+from datetime import UTC, datetime
+from email.utils import format_datetime
 from urllib.parse import quote
 from uuid import uuid4
 from xml.sax.saxutils import escape
@@ -11,7 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import inspect
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app import models  # noqa: F401 - register model metadata
@@ -40,8 +41,15 @@ async def lifespan(app: FastAPI):
         try:
             if db.query(AdminUser).count() == 0:
                 db.add(AdminUser(email=settings.admin_email.lower(), password_hash=hash_password(settings.admin_password)))
-                db.commit()
-                logger.warning("Bootstrap admin created from environment; remove ADMIN_EMAIL/ADMIN_PASSWORD now.")
+                try:
+                    db.commit()
+                except IntegrityError:
+                    # Parallel worker won the bootstrap race; the unique
+                    # email constraint kept exactly one admin.
+                    db.rollback()
+                    logger.info("Bootstrap admin already created by another worker.")
+                else:
+                    logger.warning("Bootstrap admin created from environment; remove ADMIN_EMAIL/ADMIN_PASSWORD now.")
         finally:
             db.close()
     # Retention: daily purge claimed atomically so multiple workers are safe.
@@ -124,7 +132,15 @@ async def security_headers_and_request_id(request: Request, call_next):
     if settings.environment in {"staging", "production"}:
         response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     if request.url.path.startswith(f"{settings.api_v1_prefix}/public/") and request.method == "GET":
-        response.headers.setdefault("Cache-Control", "public, max-age=60, stale-while-revalidate=300")
+        # The agent poll is private conversation data, and error
+        # responses must never be publicly cached (a cached 404/500
+        # would outlive the fix or the publish).
+        if request.url.path.startswith(f"{settings.api_v1_prefix}/public/agent/"):
+            response.headers["Cache-Control"] = "no-store"
+        elif response.status_code < 400:
+            response.headers.setdefault("Cache-Control", "public, max-age=60, stale-while-revalidate=300")
+        else:
+            response.headers["Cache-Control"] = "no-store"
     if request.url.path.startswith("/uploads/") and request.url.path.lower().endswith(".pdf"):
         response.headers["Content-Disposition"] = "attachment"
         response.headers["Content-Security-Policy"] = "sandbox"
@@ -178,9 +194,6 @@ def sitemap_xml(db: Session = Depends(get_db)):
             shared_path = f"{prefix}{quote(slug, safe='')}"
             for language in languages:
                 entries.append((f"/{language}{shared_path}", "monthly", "0.6", updated_at, shared_path))
-    grouped: dict[str, list[tuple[str, str, str, datetime | None, str]]] = {}
-    for entry in entries:
-        grouped.setdefault(entry[4] or entry[0], []).append(entry)
     xml_items = []
     for path, frequency, priority, updated_at, shared_path in entries:
         loc = escape(f"{base_url}{path}")
@@ -209,7 +222,7 @@ def articles_feed(db: Session = Depends(get_db)):
         f"<link>{escape(base_url + '/en/blog/' + quote(row.slug, safe=''))}</link>"
         f"<guid>{escape(base_url + '/en/blog/' + quote(row.slug, safe=''))}</guid>"
         f"<description>{escape(row.excerpt or '')}</description>"
-        + (f"<pubDate>{row.created_at.strftime('%a, %d %b %Y %H:%M:%S GMT')}</pubDate>" if row.created_at else "")
+        + (f"<pubDate>{format_datetime(row.created_at if row.created_at.tzinfo else row.created_at.replace(tzinfo=UTC), usegmt=True)}</pubDate>" if row.created_at else "")
         + "</item>" for row in rows)
     xml = ('<?xml version="1.0" encoding="UTF-8"?>'
            '<rss version="2.0"><channel><title>Articles</title>'
@@ -218,15 +231,31 @@ def articles_feed(db: Session = Depends(get_db)):
     return Response(content=xml, media_type="application/rss+xml")
 
 
+_HEALTH_SCHEMA_CACHE: dict[str, float] = {}
+_HEALTH_SCHEMA_TTL_SECONDS = 60.0
+
+
 @app.get("/health", tags=["System"], response_model=HealthResponse, response_model_exclude_unset=True)
 def health():
+    """Cheap liveness/readiness probe.
+
+    SELECT 1 runs every call; the table inspection (several catalog
+    queries) is cached for a minute once the schema is ready, so
+    orchestrator polling does not hammer the database catalog. A
+    not-ready schema is rechecked on every call.
+    """
+    import time
+
     required_tables = {"admin_users", "projects", "custom_pages", "rate_limit_hits"}
     try:
         with engine.connect() as connection:
             connection.exec_driver_sql("SELECT 1")
-            existing_tables = set(inspect(connection).get_table_names())
-        if required_tables - existing_tables:
-            return JSONResponse(status_code=503, content={"status": "not_ready"})
+            checked_at = _HEALTH_SCHEMA_CACHE.get("ready_at", 0.0)
+            if time.monotonic() - checked_at > _HEALTH_SCHEMA_TTL_SECONDS:
+                existing_tables = set(inspect(connection).get_table_names())
+                if required_tables - existing_tables:
+                    return JSONResponse(status_code=503, content={"status": "not_ready"})
+                _HEALTH_SCHEMA_CACHE["ready_at"] = time.monotonic()
         return {"status": "ok", "schema": "ready"}
     except SQLAlchemyError:
         logger.exception("Database health check failed")

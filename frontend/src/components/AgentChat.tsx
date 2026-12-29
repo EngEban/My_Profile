@@ -36,6 +36,8 @@ export default function AgentChat({ language }: { language: 'ar' | 'en' }) {
   const [busy, setBusy] = useState(false)
   const [listening, setListening] = useState(false)
   const [error, setError] = useState('')
+  const [unread, setUnread] = useState(0)
+  const [liveMessage, setLiveMessage] = useState('')
   const recognition = useRef<SpeechRecognitionLike | null>(null)
   const logRef = useRef<HTMLDivElement>(null)
   const tokenRef = useRef('')
@@ -43,10 +45,33 @@ export default function AgentChat({ language }: { language: 'ar' | 'en' }) {
   const idleRef = useRef(0)
   const modeRef = useRef('agent')
   const pendingRef = useRef<{ content: string; clientMessageId: string } | null>(null)
+  const fabRef = useRef<HTMLButtonElement>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const openRef = useRef(false)
+  const nearBottomRef = useRef(true)
+  const previousLanguageRef = useRef(language)
   const sessionMutation = useMutation({ mutationFn: async () => (await api.post<AgentSessionResponse>('/public/agent/session', { language } satisfies SessionInput)).data })
   const messageMutation = useMutation({ mutationFn: async (payload: MessageInput) => (await api.post<AgentMessageResponse>('/public/agent/message', payload, { timeout: 15000 })).data })
 
-  useEffect(() => { logRef.current?.scrollTo({ top: logRef.current.scrollHeight }) }, [messages, open])
+  useEffect(() => { openRef.current = open }, [open])
+  useEffect(() => {
+    // Never hijack scroll while the visitor is reading older messages.
+    if (open && nearBottomRef.current) logRef.current?.scrollTo({ top: logRef.current.scrollHeight })
+  }, [messages, open])
+  // Restore a stored session token (without creating one) so owner replies
+  // can be polled for the unread badge even before the panel is opened.
+  useEffect(() => {
+    try {
+      const stored = sessionStorage.getItem(STORAGE_KEY)
+      if (stored && !tokenRef.current) { tokenRef.current = stored; setToken(stored) }
+    } catch { /* storage unavailable */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  // Cleanup speech recognition/synthesis on unmount.
+  useEffect(() => () => {
+    recognition.current?.stop()
+    if ('speechSynthesis' in window) window.speechSynthesis.cancel()
+  }, [])
 
   const remember = useCallback((value: string) => {
     tokenRef.current = value
@@ -74,8 +99,14 @@ export default function AgentChat({ language }: { language: 'ar' | 'en' }) {
     })
     const items = (data.items || []) as Msg[]
     if (items.length) {
+      const isInitialLoad = lastIdRef.current === 0 && afterId === 0
       lastIdRef.current = Math.max(lastIdRef.current, ...items.map(m => m.id || 0))
       setMessages(m => mergeMessages(m, items))
+      const incoming = items.filter(m => m.role !== 'visitor')
+      if (incoming.length && !isInitialLoad) {
+        setLiveMessage(incoming[incoming.length - 1].content)
+        if (!openRef.current) setUnread(count => count + incoming.length)
+      }
     }
     return data
   }, [])
@@ -101,10 +132,10 @@ export default function AgentChat({ language }: { language: 'ar' | 'en' }) {
     return startSession()
   }, [poll, remember, startSession])
 
-  // Poll for owner replies while the panel is open: ~4s, backing off when
-  // idle, paused while the tab is hidden.
+  // Poll for owner replies: ~4s with idle backoff while open, every 20s
+  // while closed (for the unread badge), paused while the tab is hidden.
   useEffect(() => {
-    if (!open || !token) return
+    if (!token) return
     let cancelled = false
     let timer: ReturnType<typeof setTimeout>
     const tick = async () => {
@@ -131,18 +162,53 @@ export default function AgentChat({ language }: { language: 'ar' | 'en' }) {
         }
         idleRef.current = Math.min(idleRef.current + 1, modeRef.current === 'owner' ? 1 : 7)
       }
-      if (!cancelled) timer = setTimeout(tick, 4000 + idleRef.current * 4000)
+      if (!cancelled) timer = setTimeout(tick, open ? 4000 + idleRef.current * 4000 : 20000)
     }
-    timer = setTimeout(tick, 4000)
+    timer = setTimeout(tick, open ? 4000 : 20000)
     return () => { cancelled = true; clearTimeout(timer) }
   }, [open, token, poll, remember, startSession])
 
+  const stopSpeech = useCallback(() => {
+    recognition.current?.stop()
+    setListening(false)
+    if ('speechSynthesis' in window) window.speechSynthesis.cancel()
+  }, [])
+
+  const closeChat = useCallback(() => {
+    stopSpeech()
+    setOpen(false)
+    fabRef.current?.focus()
+  }, [stopSpeech])
+
   const toggle = async () => {
-    setOpen(!open)
-    if (!open && !tokenRef.current) {
+    if (open) { closeChat(); return }
+    setOpen(true)
+    setUnread(0)
+    nearBottomRef.current = true
+    if (!tokenRef.current || messages.length === 0) {
       try { await ensureSession() } catch { setError(ar ? 'تعذر بدء المحادثة.' : 'Could not start the chat.') }
     }
   }
+
+  // Focus the input when the panel opens.
+  useEffect(() => { if (open) inputRef.current?.focus() }, [open])
+
+  // Follow language switches: abandon the old-language session and start a
+  // fresh greeting in the new language (immediately if open, on next open
+  // if closed). UI strings already follow the language prop.
+  const startSessionRef = useRef(startSession)
+  startSessionRef.current = startSession
+  useEffect(() => {
+    if (previousLanguageRef.current === language) return
+    previousLanguageRef.current = language
+    stopSpeech()
+    remember('')
+    lastIdRef.current = 0
+    setMessages([]); setSuggestions([]); setError(''); setUnread(0); setLiveMessage('')
+    if (openRef.current) {
+      void startSessionRef.current().catch(() => setError(language === 'ar' ? 'تعذر بدء المحادثة.' : 'Could not start the chat.'))
+    }
+  }, [language, remember, stopSpeech])
 
   const speak = (text: string) => {
     if (!('speechSynthesis' in window)) return
@@ -186,6 +252,7 @@ export default function AgentChat({ language }: { language: 'ar' | 'en' }) {
         [{ id: data.visitor_message_id, role: 'visitor', content },
          ...(data.reply ? [{ id: data.reply_message_id ?? undefined, role: 'agent' as const, content: data.reply }] : [])],
       ))
+      if (data.reply) setLiveMessage(data.reply)
       idleRef.current = 0
       pendingRef.current = null
     } catch {
@@ -201,7 +268,7 @@ export default function AgentChat({ language }: { language: 'ar' | 'en' }) {
     if (listening) { recognition.current?.stop(); setListening(false); return }
     const rec = new Ctor()
     rec.lang = ar ? 'ar-SA' : 'en-US'; rec.interimResults = false; rec.continuous = false
-    rec.onresult = e => { const text = e.results[0][0].transcript; setInput(text) }
+    rec.onresult = e => { const text = e.results[0][0].transcript; setInput(current => current.trim() ? `${current.trim()} ${text}` : text) }
     rec.onend = () => setListening(false)
     rec.onerror = () => { setListening(false); setError(ar ? 'تعذر سماع الصوت، حاول مرة أخرى.' : 'Could not hear that; please retry.') }
     recognition.current = rec
@@ -209,10 +276,11 @@ export default function AgentChat({ language }: { language: 'ar' | 'en' }) {
   }
 
   return <div className="agent-chat" dir={ar ? 'rtl' : 'ltr'}>
-    {open && <section className="agent-panel" aria-label={ar ? 'المساعد الذكي' : 'AI assistant'}>
+    {open && <section id="agent-panel" className="agent-panel" role="dialog" aria-modal="false" aria-label={ar ? 'المساعد الذكي' : 'AI assistant'}
+      onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); closeChat() } }}>
       <header className="agent-head">
         <strong>{ar ? 'المساعد الذكي لإيبان' : "Eban's AI assistant"}</strong>
-        <button type="button" onClick={() => setOpen(false)} aria-label={ar ? 'إغلاق' : 'Close'}><X size={16} /></button>
+        <button type="button" onClick={closeChat} aria-label={ar ? 'إغلاق' : 'Close'}><X size={16} /></button>
       </header>
       <p className="agent-privacy">{ar
         ? 'وكيل ذكاء اصطناعي، مش إيبان نفسه. تُحفظ المحادثة ويُرسل تنبيه لإيبان عند بدء الكلام، والمهندس الحقيقي سيتواصل معك في أقرب وقت. الصوت لا يُحفظ.'
@@ -220,7 +288,8 @@ export default function AgentChat({ language }: { language: 'ar' | 'en' }) {
         {llmEnabled && (ar
           ? ' عند تفعيل نموذج اللغة، تُعالج رسائلك بواسطة مزوّد خارجي.'
           : ' With the language model enabled, your messages are processed by a third-party provider.')}</p>
-      <div className="agent-log" ref={logRef} aria-live="polite">
+      <div className="agent-live" aria-live="polite" role="status">{liveMessage}</div>
+      <div className="agent-log" ref={logRef} onScroll={event => { const el = event.currentTarget; nearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80 }}>
         {messages.map((m, i) => <div key={m.id ?? `local-${i}`} className={`agent-msg ${m.role}`}>
           <span>{m.content}</span>
           {m.role !== 'visitor' && <button type="button" className="agent-speak" onClick={() => speak(m.content)}
@@ -235,14 +304,16 @@ export default function AgentChat({ language }: { language: 'ar' | 'en' }) {
       <form className="agent-form" onSubmit={e => { e.preventDefault(); void send() }}>
         <button type="button" onClick={toggleMic} aria-label={listening ? (ar ? 'إيقاف التسجيل' : 'Stop recording') : (ar ? 'إدخال صوتي' : 'Voice input')}
           className={listening ? 'agent-mic listening' : 'agent-mic'}>{listening ? <Square size={15} /> : <Mic size={15} />}</button>
-        <input value={input} onChange={e => setInput(e.target.value)} maxLength={2000}
+        <input ref={inputRef} value={input} onChange={e => setInput(e.target.value)} maxLength={2000}
           placeholder={ar ? 'اكتب أو تحدث…' : 'Type or speak…'} aria-label={ar ? 'رسالتك' : 'Your message'} />
         <button type="submit" disabled={busy || !input.trim()} aria-label={ar ? 'إرسال' : 'Send'}><Send size={15} /></button>
       </form>
     </section>}
-    <button type="button" className="agent-fab" onClick={() => void toggle()}
-      aria-expanded={open} aria-label={ar ? 'محادثة المساعد الذكي' : 'Chat with the AI assistant'}>
+    <button ref={fabRef} type="button" className="agent-fab" onClick={() => void toggle()}
+      aria-expanded={open} aria-controls="agent-panel"
+      aria-label={`${ar ? 'محادثة المساعد الذكي' : 'Chat with the AI assistant'}${unread ? (ar ? `، ${unread} رسالة غير مقروءة` : `, ${unread} unread message${unread > 1 ? 's' : ''}`) : ''}`}>
       <MessageCircle size={20} /><span>{ar ? 'اسأل المساعد' : 'Ask my assistant'}</span>
+      {unread > 0 && <span className="agent-unread" aria-hidden="true">{unread}</span>}
     </button>
   </div>
 }

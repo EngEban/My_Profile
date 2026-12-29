@@ -65,7 +65,7 @@ def _tokens(text: str) -> set[str]:
 def cms_chunks(db, lang: str) -> list[dict]:
     from app.models import Article, Experience, Profile, Project, Skill
     chunks: list[dict] = []
-    profile = db.query(Profile).first()
+    profile = db.query(Profile).order_by(Profile.id.asc()).first()
     if profile:
         bio = ((profile.bio_ar or profile.bio or profile.professional_summary_ar
                 or profile.professional_summary) if lang == "ar"

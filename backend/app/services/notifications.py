@@ -7,8 +7,10 @@ sends them via the optional SMTP settings, and retries with backoff. The
 atomic claim means multiple workers cannot send the same row twice.
 """
 import logging
+import re
 import secrets
 import smtplib
+import ssl
 from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
 from typing import cast
@@ -34,7 +36,8 @@ def enqueue_notification(db: Session, kind: str, subject: str, body: str,
         return None
     row = NotificationOutbox(
         kind=kind, recipient=settings.notify_email_to or "",
-        subject=subject[:500], body=body, reply_to=reply_to,
+        subject=re.sub(r"[\r\n]+", " ", subject or "")[:500], body=body,
+        reply_to=re.sub(r"[\r\n]+", " ", reply_to) if reply_to else reply_to,
         status="pending", attempts=0,
         next_attempt_at=datetime.now(UTC),
     )
@@ -57,18 +60,23 @@ def enqueue_new_contact_message(db: Session, name: str, email: str,
     )
 
 
+def _header(value: str) -> str:
+    """Single-line email header value; CR/LF would break construction."""
+    return re.sub(r"[\r\n]+", " ", value or "").strip()
+
+
 def _send_email(recipient: str, subject: str, body: str,
                 reply_to: str | None = None) -> None:
     msg = EmailMessage()
-    msg["Subject"] = subject
-    msg["From"] = settings.smtp_from or settings.smtp_username or "portfolio@localhost"
-    msg["To"] = recipient
+    msg["Subject"] = _header(subject)
+    msg["From"] = _header(settings.smtp_from or settings.smtp_username or "portfolio@localhost")
+    msg["To"] = _header(recipient)
     if reply_to:
-        msg["Reply-To"] = reply_to
+        msg["Reply-To"] = _header(reply_to)
     msg.set_content(body)
     with smtplib.SMTP(settings.smtp_host or "localhost", settings.smtp_port, timeout=10) as smtp:
         if settings.smtp_use_tls:
-            smtp.starttls()
+            smtp.starttls(context=ssl.create_default_context())
         if settings.smtp_username and settings.smtp_password:
             smtp.login(settings.smtp_username, settings.smtp_password)
         smtp.send_message(msg)

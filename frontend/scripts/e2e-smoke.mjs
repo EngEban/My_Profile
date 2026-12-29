@@ -6,8 +6,9 @@ const base = (process.env.E2E_BASE_URL || 'http://localhost:8080').replace(/\/$/
 const timeoutMs = Number(process.env.E2E_TIMEOUT_MS || 10000)
 const routes = [
   '/en', '/ar', '/en/about', '/ar/about', '/en/projects', '/ar/projects',
-  '/en/blog', '/ar/blog', '/en/skills', '/ar/skills', '/en/contact',
-  '/ar/contact', '/login', '/sitemap.xml', '/robots.txt',
+  '/en/research', '/ar/research', '/en/blog', '/ar/blog', '/en/skills',
+  '/ar/skills', '/en/contact', '/ar/contact', '/admin/login',
+  '/sitemap.xml', '/robots.txt',
 ]
 const apiRoutes = [
   '/api/v1/public/profile', '/api/v1/public/projects',
@@ -33,6 +34,10 @@ for (const route of routes) {
     if (!res.ok || text.length === 0) fail(`${route} -> ${res.status} (${text.length} bytes)`)
     else console.log(`PASS ${route} -> ${res.status}`)
     if (route === '/sitemap.xml' && !text.includes('<urlset')) fail('/sitemap.xml missing <urlset>')
+    // Content assertions, not just status codes.
+    if (route === '/en' && !text.includes('Eban Tbail')) fail('/en shell missing site title')
+    if (route === '/admin/login' && !text.includes('id="root"')) fail('/admin/login missing SPA root')
+    if ((route === '/en/research' || route === '/ar/research') && !/<title>[^<]+<\/title>/.test(text)) fail(`${route} missing title`)
     if (route === '/robots.txt' && !/user-agent:/i.test(text)) fail('/robots.txt missing User-agent')
   } catch (err) {
     fail(`${route} -> ${err.message}`)
@@ -53,6 +58,22 @@ for (const [path, lang, dir] of [['/en/', 'en', 'ltr'], ['/ar/', 'ar', 'rtl']]) 
   }
 }
 
+// A real detail route from the API (first published project, if any).
+try {
+  const list = await (await get('/api/v1/public/projects?page=1&page_size=1')).json().catch(() => null)
+  const slug = list?.items?.[0]?.slug
+  if (slug) {
+    const res = await get(`/en/projects/${encodeURIComponent(slug)}`)
+    const text = await res.text()
+    if (!res.ok || !text.includes('id="root"')) fail(`/en/projects/${slug} -> ${res.status}`)
+    else console.log(`PASS /en/projects/${slug} (detail) -> ${res.status}`)
+  } else {
+    console.log('SKIP detail route: no published project in API')
+  }
+} catch (err) {
+  fail(`detail route -> ${err.message}`)
+}
+
 for (const route of apiRoutes) {
   try {
     const res = await get(route)
@@ -60,6 +81,10 @@ for (const route of apiRoutes) {
     const body = await res.json().catch(() => null)
     if (!res.ok || !type.includes('application/json') || body === null) {
       fail(`${route} -> ${res.status} ${type || 'no content-type'}`)
+    } else if (route.endsWith('/profile') && !('display_name' in body)) {
+      fail(`${route} missing display_name`)
+    } else if (route.endsWith('/settings') && (typeof body !== 'object' || Array.isArray(body))) {
+      fail(`${route} settings is not an object`)
     } else {
       console.log(`PASS ${route} -> ${res.status}`)
     }

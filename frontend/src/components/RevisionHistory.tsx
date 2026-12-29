@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
+import { useModalFocus } from './useModalFocus'
 import { History, RotateCcw, X } from 'lucide-react'
 import { api } from '../api/client'
 import type { ContentRecordResponse, RevisionPageResponse, RevisionRecord } from '../api/generated'
@@ -13,6 +14,8 @@ export default function RevisionHistory({ entityType, entityId, title, onClose, 
   onClose: () => void
   onRestored: () => void
 }) {
+  const modalRef = useRef<HTMLDivElement>(null)
+  useModalFocus(modalRef, true, onClose)
   const [page, setPage] = useState(1)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -33,7 +36,7 @@ export default function RevisionHistory({ entityType, entityId, title, onClose, 
   }
   const pageCount = Math.max(1, Math.ceil(total / pageSize))
   return <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>
-    <div className="message-modal" role="dialog" aria-modal="true" aria-label={`Revision history for ${title}`}>
+    <div ref={modalRef} className="message-modal" role="dialog" aria-modal="true" aria-label={`Revision history for ${title}`} tabIndex={-1}>
       <div className="message-modal-head"><div><span className="eyebrow"><History size={13} /> REVISION HISTORY</span><h2>{title}</h2></div>
         <button className="icon-button" aria-label="Close revision history" onClick={onClose}><X size={19} /></button></div>
       {(error || revisionsQuery.error?.message) && <div className="alert alert-error">{error || revisionsQuery.error?.message}</div>}

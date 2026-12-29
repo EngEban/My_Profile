@@ -1,14 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Check, Eye, EyeOff, FileText, ImagePlus, Save, X } from 'lucide-react'
-import ReactMarkdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
-import rehypeHighlight from 'rehype-highlight'
+import Markdown from './Markdown'
+import { useModalFocus } from './useModalFocus'
 import { fieldErrorsFromError, mediaUrl, type FieldErrors } from '../api/client'
-import type { MediaPageResponse, MediaRecordResponse } from '../api/generated'
+import type { MediaPageResponse } from '../api/generated'
 import { queryKeys, useApiQuery } from '../api/query'
 import type { FieldDefinition } from '../pages/resourceConfig'
 
-type Media = MediaRecordResponse
 type FormValue = string | number | boolean | number[]
 type FormState = Record<string, FormValue>
 type Props = {
@@ -32,15 +30,20 @@ export default function ContentEditor({ title, fields, initial, onClose, onSave,
   const [formError, setFormError] = useState('')
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
   const [fullPreview, setFullPreview] = useState(false)
+  const editorRef = useRef<HTMLDivElement>(null)
+  const previewRef = useRef<HTMLElement>(null)
   const initialSnapshot = useRef('')
   const isDirty = () => initialSnapshot.current !== '' && JSON.stringify(form) !== initialSnapshot.current
   const requestClose = () => { if (!isDirty() || window.confirm('Discard unsaved changes?')) onClose() }
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') requestClose() }
     const onBeforeUnload = (e: BeforeUnloadEvent) => { if (isDirty()) e.preventDefault() }
-    window.addEventListener('keydown', onKey); window.addEventListener('beforeunload', onBeforeUnload)
-    return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('beforeunload', onBeforeUnload) }
+    window.addEventListener('beforeunload', onBeforeUnload)
+    return () => window.removeEventListener('beforeunload', onBeforeUnload)
   })
+  // Focus trap + scroll lock + Escape scoped to the topmost modal: the
+  // preview's Escape closes only the preview, never the editor beneath.
+  useModalFocus(editorRef, true, requestClose)
+  useModalFocus(previewRef, fullPreview, () => setFullPreview(false))
 
   useEffect(() => {
     const defaults: FormState = {}
@@ -127,7 +130,7 @@ export default function ContentEditor({ title, fields, initial, onClose, onSave,
     }
   }
 
-  return <><div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) requestClose() }}><div className="editor-modal" role="dialog" aria-modal="true" aria-label={title}>
+  return <><div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) requestClose() }}><div ref={editorRef} className="editor-modal" role="dialog" aria-modal="true" aria-label={title} tabIndex={-1}>
     <div className="editor-header"><div><span className="eyebrow">CONTENT WORKSPACE</span><h2>{title}</h2><p>Fill in the details below. Preview the complete entry before saving or publishing.</p></div><div className="editor-header-actions"><button type="button" className="button button-secondary" onClick={() => setFullPreview(true)}><Eye size={15} /> Preview entry</button><button type="button" className="icon-button" onClick={requestClose} aria-label="Close editor"><X size={20} /></button></div></div>
     <form onSubmit={submit} className="editor-form"><div className="editor-fields">{fields.map(field => {
       const value = form[field.name]
@@ -135,9 +138,21 @@ export default function ContentEditor({ title, fields, initial, onClose, onSave,
       return <div key={field.name} className={`editor-field ${field.wide ? 'wide' : ''} ${field.type === 'checkbox' ? 'checkbox-field' : ''}`}>
         {field.type === 'checkbox' ? <label className="checkbox-label"><input type="checkbox" checked={Boolean(value)} onChange={event => update(field.name, event.target.checked)} /><span className="checkbox-visual"><Check size={13} /></span><span><strong>{field.label}</strong>{field.help && <small>{field.help}</small>}</span></label> : <>
           <label htmlFor={`field-${field.name}`}>{field.label}{field.required && <span className="required-star"> *</span>}</label>
-          {field.type === 'textarea' || field.type === 'markdown' || field.type === 'json' ? <>
+          {field.type === 'json' ? (() => {
+            let rows: Array<{ label?: string; url?: string }> = []
+            try { const parsed = JSON.parse(textValue || '[]'); if (Array.isArray(parsed)) rows = parsed } catch { rows = [] }
+            const writeRows = (next: Array<{ label?: string; url?: string }>) => update(field.name, JSON.stringify(next))
+            return <div className="references-editor">
+              {rows.map((row, index) => <div className="social-link-row" key={index}>
+                <input aria-label={`Reference ${index + 1} label`} placeholder="Label" value={row.label || ''} onChange={event => writeRows(rows.map((item, i) => i === index ? { ...item, label: event.target.value } : item))} />
+                <input aria-label={`Reference ${index + 1} URL`} placeholder="https://…" value={row.url || ''} onChange={event => writeRows(rows.map((item, i) => i === index ? { ...item, url: event.target.value } : item))} />
+                <button type="button" className="button button-quiet" onClick={() => writeRows(rows.filter((_, i) => i !== index))}>Remove</button>
+              </div>)}
+              <button type="button" className="button button-secondary" onClick={() => writeRows([...rows, { label: '', url: '' }])}>Add reference</button>
+            </div>
+          })() : field.type === 'textarea' || field.type === 'markdown' ? <>
             {field.type === 'markdown' && <div className="editor-tools"><span><FileText size={13} /> Markdown supported</span><button type="button" onClick={() => setPreview(current => ({ ...current, [field.name]: !current[field.name] }))}>{preview[field.name] ? <><EyeOff size={13} /> Edit</> : <><Eye size={13} /> Preview</>}</button></div>}
-            {preview[field.name] ? <div className="markdown-preview"><ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]}>{textValue || '*Nothing to preview yet.*'}</ReactMarkdown></div> : <textarea id={`field-${field.name}`} rows={field.type === 'json' ? 5 : field.type === 'markdown' ? 8 : 3} value={textValue} onChange={event => update(field.name, event.target.value)} placeholder={field.placeholder || (field.type === 'markdown' ? 'Write using Markdown…' : '')} />}
+            {preview[field.name] ? <div className="markdown-preview public-site identity-preview"><Markdown>{textValue || '*Nothing to preview yet.*'}</Markdown></div> : <textarea id={`field-${field.name}`} dir={field.name.endsWith('_ar') ? 'rtl' : undefined} lang={field.name.endsWith('_ar') ? 'ar' : undefined} rows={field.type === 'markdown' ? 8 : 3} value={textValue} onChange={event => update(field.name, event.target.value)} placeholder={field.placeholder || (field.type === 'markdown' ? 'Write using Markdown…' : '')} />}
           </> : field.type === 'select' ? <select id={`field-${field.name}`} value={textValue} onChange={event => update(field.name, event.target.value)}><option value="">Select…</option>{field.options?.map(option => <option key={option} value={option}>{option}</option>)}</select>
             : field.type === 'media' ? <div className="media-select-wrap"><select id={`field-${field.name}`} value={textValue} onChange={event => update(field.name, event.target.value)}><option value="">No media selected</option>{media.filter(item => field.name === 'pdf_media_id' ? item.mime_type === 'application/pdf' : item.mime_type.startsWith('image/')).map(item => <option value={item.id} key={item.id}>{item.filename} (#{item.id})</option>)}</select><a href="/admin/media" target="_blank" rel="noreferrer" className="media-add-link"><ImagePlus size={14} /> Upload media</a></div>
               : field.type === 'media-multiple' ? <div className="media-multi-picker">{media.filter(item => item.mime_type.startsWith('image/')).length ? media.filter(item => item.mime_type.startsWith('image/')).map(item => {
@@ -146,7 +161,7 @@ export default function ContentEditor({ title, fields, initial, onClose, onSave,
                 return <label key={item.id} className={selected ? 'selected' : ''}><input type="checkbox" checked={selected} onChange={event => update(field.name, event.target.checked ? [...selectedIds, item.id] : selectedIds.filter(id => id !== item.id))} /><img src={mediaUrl(item.url)} alt={item.filename} /><span>{item.filename}</span></label>
               }) : <p>No images uploaded yet. Add images in the Media Library first.</p>}</div>
                 : field.type === 'tags' ? <input id={`field-${field.name}`} value={textValue} onChange={event => update(field.name, event.target.value)} placeholder={field.placeholder || 'Enter values separated by commas'} />
-                  : <input id={`field-${field.name}`} type={field.type === 'number' ? 'number' : 'text'} min={field.type === 'number' && field.name === 'proficiency' ? 0 : undefined} max={field.type === 'number' && field.name === 'proficiency' ? 100 : undefined} value={textValue} onChange={event => update(field.name, event.target.value)} placeholder={field.placeholder || ''} required={field.required} />}
+                  : <input id={`field-${field.name}`} dir={field.name.endsWith('_ar') ? 'rtl' : undefined} lang={field.name.endsWith('_ar') ? 'ar' : undefined} type={field.type === 'number' ? 'number' : 'text'} min={field.type === 'number' && field.name === 'proficiency' ? 0 : undefined} max={field.type === 'number' && field.name === 'proficiency' ? 100 : undefined} value={textValue} onChange={event => update(field.name, event.target.value)} placeholder={field.placeholder || ''} required={field.required} />}
           {fieldErrors[field.name] && <small className="form-error" role="alert">{fieldErrors[field.name]}</small>}
           {field.help && <small className="field-help">{field.help}</small>}
         </>}
@@ -156,6 +171,6 @@ export default function ContentEditor({ title, fields, initial, onClose, onSave,
       <div className="editor-footer"><span className="save-hint">Changes are saved to your database.</span><div><button type="button" className="button button-quiet" onClick={requestClose}>Cancel</button><button className="button button-primary" disabled={saving}><Save size={16} /> {saving ? 'Saving…' : 'Save changes'}</button></div></div>
     </form>
   </div></div>
-  {fullPreview && <div className="modal-backdrop editor-preview-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setFullPreview(false) }}><article className="content-entry-preview" role="dialog" aria-modal="true" aria-label="Content preview"><header><div><span className="eyebrow">PRE-PUBLISH PREVIEW</span><h1>{previewTitle}</h1><p>{previewSummary}</p></div><button type="button" className="icon-button" onClick={() => setFullPreview(false)} aria-label="Close preview"><X size={20} /></button></header>{previewCover && <img className="content-entry-preview-cover" src={mediaUrl(previewCover.url)} alt={previewCover.filename} />}{previewTags.length > 0 && <div className="detail-tags">{previewTags.slice(0, 12).map((tag, index) => <span key={`${tag}-${index}`}>{tag}</span>)}</div>}{previewSections.length > 0 ? previewSections.map(([sectionTitle, content]) => <section className="case-study-section" key={sectionTitle}><h2>{sectionTitle}</h2><div className="case-study-copy"><ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]}>{content}</ReactMarkdown></div></section>) : <p className="page-builder-empty">Add a summary or content section to see a preview.</p>}<footer><button type="button" className="button button-secondary" onClick={() => setFullPreview(false)}>Back to editor</button></footer></article></div>}
+  {fullPreview && <div className="modal-backdrop editor-preview-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setFullPreview(false) }}><article ref={previewRef} className="content-entry-preview public-site identity-preview" role="dialog" aria-modal="true" aria-label="Content preview" tabIndex={-1}><header><div><span className="eyebrow">PRE-PUBLISH PREVIEW</span><h1>{previewTitle}</h1><p>{previewSummary}</p></div><button type="button" className="icon-button" onClick={() => setFullPreview(false)} aria-label="Close preview"><X size={20} /></button></header>{previewCover && <img className="content-entry-preview-cover" src={mediaUrl(previewCover.url)} alt={previewCover.filename} />}{previewTags.length > 0 && <div className="detail-tags">{previewTags.slice(0, 12).map((tag, index) => <span key={`${tag}-${index}`}>{tag}</span>)}</div>}{previewSections.length > 0 ? previewSections.map(([sectionTitle, content]) => <section className="case-study-section" key={sectionTitle}><h2>{sectionTitle}</h2><div className="case-study-copy"><Markdown>{content}</Markdown></div></section>) : <p className="page-builder-empty">Add a summary or content section to see a preview.</p>}<footer><button type="button" className="button button-secondary" onClick={() => setFullPreview(false)}>Back to editor</button></footer></article></div>}
   </>
 }

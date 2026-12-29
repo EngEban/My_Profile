@@ -1,11 +1,9 @@
 import { ArrowLeft, ArrowUpRight, CalendarDays, Clock3, Download, ExternalLink, Layers3, Printer } from 'lucide-react'
 import { Link, useParams } from 'react-router-dom'
-import ReactMarkdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
-import rehypeHighlight from 'rehype-highlight'
+import Markdown from '../../components/Markdown'
 import { mediaUrl, type PublicItem, safeHref } from '../../api/client'
 import { queryKeys, useApiQuery } from '../../api/query'
-import { localized, useSite } from '../../site/SiteContext'
+import { formatDate, localized, useSite } from '../../site/SiteContext'
 import { useSeo } from '../../hooks/useSeo'
 import projectCover from '../../assets/identity/project-cover.webp'
 
@@ -23,7 +21,7 @@ type DetailItem = PublicItem & {
 
 function ContentSection({ title, content }: { title: string; content: string }) {
   if (!content?.trim()) return null
-  return <section className="case-study-section"><h2>{title}</h2><div className="case-study-copy"><ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]}>{content}</ReactMarkdown></div></section>
+  return <section className="case-study-section"><h2>{title}</h2><div className="case-study-copy"><Markdown>{content}</Markdown></div></section>
 }
 
 export default function PublicDetail({ kind }: { kind: Kind }) {
@@ -59,11 +57,11 @@ export default function PublicDetail({ kind }: { kind: Kind }) {
 
   return <article className={`public-page detail-page ${kind === 'articles' ? 'article-detail-page' : ''}`}>
     <div className="public-container detail-container"><Link to={pathFor(collectionPath)} className="back-link"><ArrowLeft size={15} /> {ar ? 'العودة إلى القائمة' : `Back to ${kind === 'articles' ? 'writing' : kind}`}</Link>
-      <header className="detail-header"><div className="detail-eyebrow"><span>{item.category || kind}</span>{item.is_featured && <span>{ar ? 'مميز' : 'FEATURED'}</span>}</div><h1>{title}</h1><p>{localized(item, kind === 'research' ? 'abstract' : 'excerpt', language) || localized(item, 'abstract', language) || ''}</p><div className="detail-meta">{kind === 'articles' && <span><Clock3 size={14} /> {item.reading_time || 1} {ar ? 'دقيقة قراءة' : 'min read'}</span>}{(item.publication_date || item.published_at || item.completion_date) && <span><CalendarDays size={14} /> {item.publication_date || item.published_at || item.completion_date}</span>}{item.author && <span>{ar ? 'بقلم' : 'By'} {item.author}</span>}</div></header>
-      {(item.cover_media || kind === 'projects') && <div className="detail-cover">{item.cover_media ? <img src={mediaUrl(item.cover_media)} srcSet={item.cover_media_srcset || undefined} sizes="(max-width: 960px) 100vw, 960px" width={item.cover_media_width || undefined} height={item.cover_media_height || undefined} alt={String(item.cover_media_alt || title)} decoding="async" /> : <img src={projectCover} alt="" decoding="async" />}</div>}
+      <header className="detail-header"><div className="detail-eyebrow"><span>{item.category || kind}</span>{item.is_featured && <span>{ar ? 'مميز' : 'FEATURED'}</span>}</div><h1>{title}</h1><p>{localized(item, kind === 'research' ? 'abstract' : 'excerpt', language) || localized(item, 'abstract', language) || ''}</p><div className="detail-meta">{kind === 'articles' && <span><Clock3 size={14} /> {item.reading_time || 1} {ar ? 'دقيقة قراءة' : 'min read'}</span>}{(item.publication_date || item.published_at || item.completion_date) && <span><CalendarDays size={14} /> {formatDate(item.publication_date || item.published_at || item.completion_date, language)}</span>}{item.author && <span>{ar ? 'بقلم' : 'By'} {item.author}</span>}</div></header>
+      {(item.cover_media || kind === 'projects') && <div className="detail-cover">{item.cover_media ? <img src={mediaUrl(item.cover_media)} srcSet={item.cover_media_srcset || undefined} sizes="(max-width: 960px) 100vw, 960px" width={item.cover_media_width || undefined} height={item.cover_media_height || undefined} alt={String(item.cover_media_alt || title)} decoding="async" /> : <img src={projectCover} alt="" width={1280} height={720} decoding="async" />}</div>}
       <div className="detail-content-layout"><div className="detail-content markdown-body" id="printable-content">
         {kind === 'projects' && <><ContentSection title={ar ? 'نظرة عامة' : 'Overview'} content={description || ''} />{projectSections.map(([sectionTitle, content]) => <ContentSection key={sectionTitle} title={sectionTitle} content={content} />)}{item.features?.length ? <section className="case-study-section"><h2>{ar ? 'الميزات الرئيسية' : 'Key features'}</h2><ul>{item.features.map(feature => <li key={feature}>{feature}</li>)}</ul></section> : null}</>}
-        {kind === 'articles' && <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]}>{description || ''}</ReactMarkdown>}
+        {kind === 'articles' && <Markdown>{description || ''}</Markdown>}
         {kind === 'research' && <><ContentSection title={ar ? 'الملخص' : 'Abstract'} content={localized(item, 'abstract', language)} /><ContentSection title={ar ? 'الوصف الكامل' : 'Research overview'} content={description || ''} /><ContentSection title={ar ? 'المنهجية' : 'Methodology'} content={localized(item, 'methodology', language)} /><ContentSection title={ar ? 'النتائج الرئيسية' : 'Key findings'} content={localized(item, 'findings', language)} /></>}
       </div><aside className="detail-sidebar">
         {kind === 'articles' && (

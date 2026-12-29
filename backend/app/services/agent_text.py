@@ -6,15 +6,23 @@ from app.core.config import settings
 # Patterns run on normalized text (see asks_commitment): Arabic ة -> ه,
 # hamza variants folded, punctuation removed, English lowercased.
 COMMITMENT_PATTERNS = (
-    # Price / cost / discount.
-    r"\b(how much|price|cost|fee|quote|discount|charge)\b",
-    r"(سعر|تكلفه|خصم|بيكلف|بكلف|قديش|كم (هو )?(السعر|التكلفه))",
-    # Deadline / duration.
-    r"\b(how long|deadline|deliver(y|ed)? by|when (can|will|would) (you|he|eban) (deliver|finish|complete))\b",
+    # Price / cost / discount. "rate" only with a possessive/hourly
+    # qualifier so e.g. "success rate" stays a general question.
+    r"\b(how much|price|pricing|cost|fee|quote|quotation|discount|charge|budget)\b",
+    r"\b(hourly|daily|your|his|eban s) rate\b",
+    r"\b(estimate|estimated cost|payment terms)\b",
+    r"(بكم|سعر|تكلفه|خصم|بيكلف|بكلف|قديش|ميزانيه|اجرك|اجره|كم (هو )?(السعر|التكلفه)|كم بتاخد (علي|مقابل|حق))",
+    # Deadline / duration / start date. Past-tense "when did you start"
+    # is biography, not a commitment, so start needs can/will/would.
+    r"\b(how long|deadline|deliver(y|ed)? by|when (can|will|would) (you|he|eban) (deliver|finish|complete|start|begin))\b",
+    r"\b(how soon can (you|he|eban) (start|begin|deliver|finish)|start date|available to start)\b",
     r"(موعد التسليم|مده التنفيذ|كم (بياخد|ياخد|وقت)|متي (بيخلص|يخلص|بيجهز|يجهز|التسليم))",
-    # Acceptance.
-    r"\b(accept(ed|s)? (the |my |this )?(project|job|work)|take (this|the|my) (job|project|work))\b",
-    r"((بتقبل|تقبل|تقبلوا|بيقبل|يقبل|قبول) (المشروع|مشروعي|مشروعك|الطلب|الشغل)|هل (بتقبل|تقبل))",
+    r"((متي|ايمتي|امتي) (بتقدر|تقدر|بيقدر|يقدر|ممكن|رح) (تبلش|تبدا|يبلش|يبدا|نبلش|نبدا)|متي (بنبلش|بنبدا|البدايه))",
+    # Acceptance, including blanket "takes all clients" questions.
+    r"\b(accept(ed|s|ing)? (the |my |this |new |all )?(project|job|work|client|clients)|take (this|the|my|all|new) (job|project|work|clients?))\b",
+    r"\b(do|does|will|would|can) (you|he|eban) take (on )?(all|new|every)\b",
+    r"((بتقبل|تقبل|تقبلوا|بيقبل|يقبل|قبول) (المشروع|مشروعي|مشروعك|الطلب|الشغل|كل|مشاريع|عملاء)|هل (بتقبل|تقبل|بتستقبل|تستقبل))",
+    r"(بتاخد|بياخد|تاخد) (كل|مشاريع|عملاء|شغل)",
 )
 
 
@@ -28,9 +36,35 @@ def detect_language(text: str, fallback: str = "ar") -> str:
     return "ar" if re.search(r"[\u0600-\u06FF]", text or "") else ("en" if (text or "").strip() else fallback)
 
 
+_FORBIDDEN_CACHE: dict[str, tuple[str, ...]] = {}
+
+
+def _normalized_topics() -> tuple[str, ...]:
+    raw = settings.agent_forbidden_topics
+    cached = _FORBIDDEN_CACHE.get(raw)
+    if cached is None:
+        cached = tuple(
+            normalized for normalized in
+            (normalize_text(topic) for topic in settings.agent_forbidden_topic_list)
+            if normalized)
+        _FORBIDDEN_CACHE.clear()
+        _FORBIDDEN_CACHE[raw] = cached
+    return cached
+
+
 def is_forbidden(text: str) -> bool:
-    low = (text or "").casefold()
-    return any(topic in low for topic in settings.agent_forbidden_topic_list)
+    """Forbidden-topic match on Arabic-normalized text.
+
+    Hamza/diacritic/ة/ى variants and separator differences must not
+    bypass the blocklist: "المشروع السرّي" and "المشروع-السري" both
+    match a configured "المشروع السري".
+    """
+    normalized = normalize_text(text or "")
+    if not normalized:
+        return False
+    compact = normalized.replace(" ", "")
+    return any(topic in normalized or topic.replace(" ", "") in compact
+               for topic in _normalized_topics())
 
 
 def asks_commitment(text: str) -> bool:

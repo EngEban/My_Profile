@@ -2,6 +2,14 @@
 import re
 
 
+def _sanitized(answer: str | None, lang: str) -> str | None:
+    if not answer:
+        return answer
+    from app.services.agent_prompt import sanitize_reply
+    # Same commitment check as provider output (see agent_brain).
+    return sanitize_reply(answer, lang)
+
+
 def knowledge_answer(db, text: str, lang: str) -> str | None:
     """Answer from published content only; None when nothing matches."""
     from app.models import Experience, Profile, Project, Skill
@@ -11,8 +19,8 @@ def knowledge_answer(db, text: str, lang: str) -> str | None:
         skills = db.query(Skill).filter(Skill.is_visible.is_(True), Skill.deleted_at.is_(None)).limit(12).all()
         if skills:
             names = ", ".join((s.name_ar or s.name) if lang == "ar" else s.name for s in skills)
-            return (f"مهارات إيبان المنشورة: {names}. وإذا عندك مشروع، بقدر أستلم طلبك وأوصله إله."
-                    if lang == "ar" else f"Eban's published skills: {names}. If you have a project, I can record your request for him.")
+            return _sanitized(f"مهارات إيبان المنشورة: {names}. وإذا عندك مشروع، بقدر أستلم طلبك وأوصله إله."
+                    if lang == "ar" else f"Eban's published skills: {names}. If you have a project, I can record your request for him.", lang)
     projects = (db.query(Project).filter(Project.status == "published", Project.deleted_at.is_(None))
                 .order_by(Project.is_featured.desc(), Project.sort_order.asc()).limit(30).all())
     scored = []
@@ -33,15 +41,15 @@ def knowledge_answer(db, text: str, lang: str) -> str | None:
             excerpt = (p.excerpt_ar or p.excerpt) if lang == "ar" else p.excerpt
             lines.append(f"• {title}" + (f" — {excerpt}" if excerpt else "") + f" (/{lang}/projects/{p.slug})")
         head = "من مشاريع إيبان المنشورة:" if lang == "ar" else "From Eban's published projects:"
-        return head + "\n" + "\n".join(lines)
+        return _sanitized(head + "\n" + "\n".join(lines), lang)
     if any(k in low for k in ("who", "about", "من هو", "عنه", "خبرة", "experience")):
-        profile = db.query(Profile).first()
+        profile = db.query(Profile).order_by(Profile.id.asc()).first()
         if profile:
             bio = (profile.bio_ar or profile.bio or profile.professional_summary_ar or profile.professional_summary) if lang == "ar" \
                 else (profile.bio or profile.professional_summary)
             if bio:
-                return bio
+                return _sanitized(bio, lang)
         exp = db.query(Experience).filter(Experience.is_visible.is_(True), Experience.deleted_at.is_(None)).limit(3).all()
         if exp:
-            return "; ".join(f"{e.role} @ {e.organization}" for e in exp)
+            return _sanitized("; ".join(f"{e.role} @ {e.organization}" for e in exp), lang)
     return None
