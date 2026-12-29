@@ -4,7 +4,7 @@ Business logic lives in app.services.agent_conversation (public chat) and
 app.services.agent_admin (owner dashboard operations).
 """
 from fastapi import APIRouter, Depends, Header, Query, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_admin
@@ -36,6 +36,13 @@ class SessionInput(BaseModel):
 class MessageInput(BaseModel):
     session_token: str = Field(min_length=16, max_length=128)
     content: str = Field(min_length=1, max_length=2000)
+
+    @field_validator("content")
+    @classmethod
+    def content_not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Message must not be empty")
+        return value
     channel: str = Field(default="text", max_length=10)
     client_message_id: str | None = Field(default=None, min_length=1, max_length=128,
                                            pattern=r"^[A-Za-z0-9._:-]+$")
@@ -47,6 +54,13 @@ class LeadStatusInput(BaseModel):
 
 class OwnerReplyInput(BaseModel):
     content: str = Field(min_length=1, max_length=2000)
+
+    @field_validator("content")
+    @classmethod
+    def content_not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Message must not be empty")
+        return value
 
 
 def _client_ip(request: Request) -> str:

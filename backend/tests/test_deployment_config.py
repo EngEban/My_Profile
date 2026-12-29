@@ -99,7 +99,7 @@ def test_nginx_allows_microphone_and_preserves_security_headers_in_uploads():
     assert 'Permissions-Policy "camera=(), microphone=(self), geolocation=()"' in headers
     assert "microphone=()" not in nginx + headers
     assert nginx.count("include /etc/nginx/snippets/security-headers.conf;") >= 2
-    uploads = re.search(r"location /uploads/ \{(.*?)\n  \}", nginx, re.DOTALL)
+    uploads = re.search(r"location \^~ /uploads/ \{(.*?)\n  \}", nginx, re.DOTALL)
     assert uploads and "include /etc/nginx/snippets/security-headers.conf;" in uploads.group(1)
     assert "COPY nginx-security-headers.conf /etc/nginx/snippets/security-headers.conf" in read(
         "frontend/Dockerfile"

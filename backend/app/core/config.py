@@ -30,6 +30,16 @@ class Settings(BaseSettings):
     activity_retention_days: int = 365
     deleted_message_retention_days: int = 30
     retention_poll_seconds: int = 3600
+    # Operational rows have no long-term value once their window passes.
+    rate_limit_retention_days: int = 7
+    outbox_retention_days: int = 30
+    content_revision_retention_days: int = 365
+    content_revision_max_per_entity: int = 50
+    agent_llm_usage_retention_days: int = 90
+    # Accepted leads are owner business records kept after the agent
+    # session purge. 0 (default) keeps them until the owner deletes
+    # them; set a positive value only as an explicit owner decision.
+    accepted_lead_retention_days: int = 0
     # Optional contact-message email notification (SMTP). Disabled unless
     # SMTP_HOST and NOTIFY_EMAIL_TO are set by the operator; no defaults send mail.
     smtp_host: str | None = None
@@ -109,6 +119,13 @@ class Settings(BaseSettings):
         parsed = urlparse(value.strip())
         if parsed.scheme not in {"http", "https"} or not parsed.netloc:
             raise ValueError("AGENT_LLM_BASE_URL must be an absolute http(s) URL")
+        # The API key travels in the Authorization header: plain http is
+        # only acceptable to a loopback provider (local model / tests).
+        if parsed.scheme == "http" and (parsed.hostname or "") not in {
+                "localhost", "127.0.0.1", "::1"}:
+            raise ValueError(
+                "AGENT_LLM_BASE_URL must use https (http is allowed only "
+                "for localhost providers)")
         return value.strip().rstrip("/")
 
     @field_validator("agent_llm_temperature")
@@ -128,7 +145,9 @@ class Settings(BaseSettings):
         return value
 
     @field_validator("max_upload_size_mb", "contact_retention_days", "activity_retention_days", "deleted_message_retention_days",
-                     "retention_poll_seconds", "smtp_port",
+                     "retention_poll_seconds", "rate_limit_retention_days", "outbox_retention_days",
+                     "content_revision_retention_days", "content_revision_max_per_entity",
+                     "agent_llm_usage_retention_days", "smtp_port",
                      "agent_max_messages_per_session", "agent_retention_days", "agent_retrieval_limit",
                      "agent_llm_max_tokens", "agent_llm_timeout_seconds", "agent_llm_daily_call_cap",
                      "agent_llm_max_tool_rounds",
@@ -142,6 +161,22 @@ class Settings(BaseSettings):
             raise ValueError("Value must be positive")
         return value
 
+    @field_validator("accepted_lead_retention_days")
+    @classmethod
+    def validate_accepted_lead_retention(cls, value: int) -> int:
+        if value < 0:
+            raise ValueError("ACCEPTED_LEAD_RETENTION_DAYS must be 0 (keep) or positive")
+        return value
+
+    @field_validator("admin_email")
+    @classmethod
+    def validate_admin_email(cls, value: str | None) -> str | None:
+        if value is not None:
+            value = value.strip().lower()
+            if len(value) > 255 or "@" not in value or " " in value:
+                raise ValueError("ADMIN_EMAIL must be a valid email address of at most 255 characters")
+        return value
+
     @field_validator("public_site_url")
     @classmethod
     def validate_public_url(cls, value: str) -> str:
@@ -153,8 +188,8 @@ class Settings(BaseSettings):
     @field_validator("admin_password")
     @classmethod
     def validate_admin_password(cls, value: str | None) -> str | None:
-        if value is not None and len(value) < 12:
-            raise ValueError("ADMIN_PASSWORD must be at least 12 characters")
+        if value is not None and not 12 <= len(value) <= 256:
+            raise ValueError("ADMIN_PASSWORD must be between 12 and 256 characters")
         return value
 
     @model_validator(mode="after")

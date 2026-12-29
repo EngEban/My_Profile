@@ -1,11 +1,10 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api/client'
-import type { AgentLeadPageResponse, AgentLeadRecord, AgentMessageRecord, AgentSessionsResponse, AgentSessionSummary, AgentTranscriptResponse, AgentTransitionResponse } from '../api/generated'
+import type { AgentLeadPageResponse, AgentLeadRecord, AgentMessageRecord, AgentSessionsResponse, AgentTranscriptResponse, AgentTransitionResponse } from '../api/generated'
 import { getData, queryKeys, useApiQuery } from '../api/query'
 
 type Lead = AgentLeadRecord
 type Msg = AgentMessageRecord
-type Session = AgentSessionSummary
 
 const STATUSES = ['new', 'reviewing', 'waiting_client', 'accepted', 'rejected', 'deferred']
 
@@ -49,11 +48,17 @@ export default function AgentPage() {
   const openTranscript = async (sessionId: number) => {
     setExtraTranscript([]); setExtraNextAfterId(null); setExtraHasMore(null); setSelected(sessionId)
   }
+  const [loadingMore, setLoadingMore] = useState(false)
   const loadMoreTranscript = async () => {
-    if (selected === null || !transcriptHasMore) return
-    const data = await getData<AgentTranscriptResponse>(`/admin/agent/sessions/${selected}/messages`, { after_id: transcriptNextAfterId, limit: 100, mark_read: document.visibilityState === 'visible' })
-    setExtraTranscript(current => [...current, ...(data.items || [])])
-    setExtraNextAfterId(data.next_after_id); setExtraHasMore(data.has_more)
+    if (selected === null || !transcriptHasMore || loadingMore) return
+    setLoadingMore(true); setError('')
+    try {
+      const data = await getData<AgentTranscriptResponse>(`/admin/agent/sessions/${selected}/messages`, { after_id: transcriptNextAfterId, limit: 100, mark_read: document.visibilityState === 'visible' })
+      setExtraTranscript(current => [...current, ...(data.items || [])])
+      setExtraNextAfterId(data.next_after_id); setExtraHasMore(data.has_more)
+    } catch (e) {
+      setError(`Load more messages failed: ${e instanceof Error ? e.message : 'unknown error'}`)
+    } finally { setLoadingMore(false) }
   }
 
   const setStatus = (lead: Lead, status: string) =>
@@ -68,11 +73,13 @@ export default function AgentPage() {
       await api.post<AgentTransitionResponse>(`/admin/agent/sessions/${sessionId}/release`)
       if (selected === sessionId) await openTranscript(sessionId)
     })
-  const close = (sessionId: number) =>
-    act('Close conversation', async () => {
+  const close = (sessionId: number) => {
+    if (!window.confirm(`Close conversation #${sessionId}? The visitor will need to start a new chat.`)) return
+    return act('Close conversation', async () => {
       await api.post<AgentTransitionResponse>(`/admin/agent/sessions/${sessionId}/close`)
       if (selected === sessionId) await openTranscript(sessionId)
     })
+  }
   const sendReply = (sessionId: number) => {
     const content = (drafts[sessionId] || '').trim()
     if (!content) return
@@ -86,9 +93,9 @@ export default function AgentPage() {
   return <div>
     <h1>Profile agent</h1>
     <p className="muted">Classified requests recorded by the AI assistant. It never promises a price, date, or acceptance — the final decision is yours.</p>
-    {(error || leadsQuery.error || sessionsQuery.error || transcriptQuery.error) && <p role="alert">{error || 'Could not load agent data.'}</p>}
+    {(error || leadsQuery.error || sessionsQuery.error) && <p role="alert">{error || 'Could not load agent data.'} <button type="button" onClick={() => void load()}>Retry</button></p>}
     <h2>Leads ({leadTotal})</h2>
-    {leads.length === 0 && <p className="muted">No leads yet.</p>}
+    {leadsQuery.isPending ? <p className="muted" role="status">Loading leads…</p> : leads.length === 0 && <p className="muted">No leads yet.</p>}
     {leads.map(lead => <article key={lead.id} className="agent-lead-card">
       <header><strong>{lead.name || 'Visitor'}</strong> · {lead.contact} · {lead.request_type}</header>
       <p>{lead.description}</p>
@@ -104,6 +111,8 @@ export default function AgentPage() {
     </article>)}
     <div className="table-pagination"><span>Showing {leadTotal ? (leadPage - 1) * leadPageSize + 1 : 0}–{Math.min(leadPage * leadPageSize, leadTotal)} of {leadTotal}</span><div><button disabled={leadPage <= 1} onClick={() => setLeadPage(value => value - 1)}>Previous</button><span>Page {leadPage} of {Math.max(1, Math.ceil(leadTotal / leadPageSize))}</span><button disabled={leadPage >= Math.ceil(leadTotal / leadPageSize)} onClick={() => setLeadPage(value => value + 1)}>Next</button></div></div>
     <h2>Recent sessions</h2>
+    {sessionsQuery.isPending && <p className="muted" role="status">Loading sessions…</p>}
+    {!sessionsQuery.isPending && sessions.length === 0 && <p className="muted">No sessions yet.</p>}
     {sessions.map(s => <div key={s.id} className="agent-session-row">
       <span>#{s.id} · {s.language} · {s.mode}
         {(s.unread_count || 0) > 0 && <strong> · {s.unread_count} unread</strong>}
@@ -112,7 +121,8 @@ export default function AgentPage() {
       <button type="button" onClick={() => void openTranscript(s.id)}>Read</button>
       {s.mode !== 'closed' && <>
         <input value={drafts[s.id] || ''} onChange={e => setDrafts(d => ({ ...d, [s.id]: e.target.value }))}
-          placeholder="Reply as yourself…" aria-label={`Owner reply to session ${s.id}`} />
+          onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); sendReply(s.id) } }}
+          placeholder="Reply as yourself… (Enter sends)" aria-label={`Owner reply to session ${s.id}`} />
         <button type="button" onClick={() => sendReply(s.id)}>Send &amp; take over</button>
         {s.mode === 'owner'
           ? <button type="button" onClick={() => void release(s.id)}>Release to agent</button>
@@ -121,11 +131,13 @@ export default function AgentPage() {
       </>}
     </div>)}
     <div className="table-pagination"><span>Showing {sessionTotal ? (sessionPage - 1) * sessionPageSize + 1 : 0}–{Math.min(sessionPage * sessionPageSize, sessionTotal)} of {sessionTotal}</span><div><button disabled={sessionPage <= 1} onClick={() => setSessionPage(value => value - 1)}>Previous</button><span>Page {sessionPage} of {Math.max(1, Math.ceil(sessionTotal / sessionPageSize))}</span><button disabled={sessionPage >= Math.ceil(sessionTotal / sessionPageSize)} onClick={() => setSessionPage(value => value + 1)}>Next</button></div></div>
-    {selected !== null && <section aria-label={`Conversation ${selected}`}>
+    {selected !== null && <section className="agent-transcript" aria-label={`Conversation ${selected}`} aria-busy={transcriptQuery.isFetching}>
       <h2>Conversation #{selected}</h2>
-      {transcript.length === 0 && <p className="muted">No messages.</p>}
+      {transcriptQuery.isPending ? <p className="muted" role="status">Loading conversation…</p>
+        : transcriptQuery.isError ? <p role="alert">Could not load this conversation. <button type="button" onClick={() => void transcriptQuery.refetch()}>Retry</button></p>
+        : transcript.length === 0 && <p className="muted">No messages.</p>}
       {transcript.map(m => <p key={m.id}><strong>{m.role}:</strong> {m.content}</p>)}
-      {transcriptHasMore && <button type="button" onClick={() => void loadMoreTranscript()}>Load more messages</button>}
+      {transcriptHasMore && <button type="button" disabled={loadingMore} onClick={() => void loadMoreTranscript()}>{loadingMore ? 'Loading…' : 'Load more messages'}</button>}
     </section>}
   </div>
 }

@@ -155,6 +155,7 @@ class DashboardCounts(ContractModel):
     media: int
     pages: int
     published_pages: int
+    navigation_pages: int
 
 
 class ProfileCheck(ContractModel):

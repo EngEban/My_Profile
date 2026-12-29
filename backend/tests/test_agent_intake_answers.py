@@ -180,6 +180,6 @@ def test_third_question_is_stored_partial_instead_of_reasking(monkeypatch):
         _msg(client, token, "I want to request a project")
         first = _msg(client, token, "what services does Eban offer")["reply"]
         second = _msg(client, token, "how does Eban work")["reply"]
-        third = _msg(client, token, "when can he start")["reply"]
+        third = _msg(client, token, "where is Eban based?")["reply"]
         assert "name" in first.lower() and "name" in second.lower()
         assert "reach you" in third.lower()

@@ -23,9 +23,17 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: backend/requirements.lock.txt
+          cache-dependency-path: |
+            backend/requirements.lock.txt
+            backend/requirements-dev.txt
       - name: Install backend dependencies
-        run: python -m pip install -r backend/requirements-dev.txt
+        run: |
+          python -m pip install -r backend/requirements.lock.txt
+          python -m pip install -r backend/requirements-dev.txt -c backend/requirements.lock.txt
+      - name: Audit locked backend dependencies
+        run: |
+          python -m pip install "pip-audit>=2.7,<3"
+          python -m pip_audit -r backend/requirements.lock.txt --strict --ignore-vuln CVE-2026-137940  # Pillow: no fixed release yet; remove this ignore when one ships
       - name: Lint and type-check backend
         working-directory: backend
         run: |
@@ -85,9 +93,13 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: backend/requirements.lock.txt
+          cache-dependency-path: |
+            backend/requirements.lock.txt
+            backend/requirements-dev.txt
       - name: Install backend dependencies
-        run: python -m pip install -r backend/requirements-dev.txt
+        run: |
+          python -m pip install -r backend/requirements.lock.txt
+          python -m pip install -r backend/requirements-dev.txt -c backend/requirements.lock.txt
       - name: Migrations and full test suite on PostgreSQL
         working-directory: backend
         env:
@@ -139,7 +151,9 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: backend/requirements.lock.txt
+          cache-dependency-path: |
+            backend/requirements.lock.txt
+            backend/requirements-dev.txt
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -147,7 +161,8 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - name: Install dependencies
         run: |
-          python -m pip install -r backend/requirements-dev.txt
+          python -m pip install -r backend/requirements.lock.txt
+          python -m pip install -r backend/requirements-dev.txt -c backend/requirements.lock.txt
           npm --prefix frontend ci
       - name: Build and prerender frontend
         working-directory: frontend

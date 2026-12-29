@@ -49,6 +49,12 @@ class MediaAsset(TimestampMixin, Base):
 class Profile(TimestampMixin, Base):
     __tablename__ = "profiles"
     id: Mapped[int] = mapped_column(primary_key=True)
+    # Singleton guard: the one real profile carries singleton_key=1 and
+    # the unique constraint makes a duplicate first-create race lose.
+    # Legacy duplicate rows (if any) keep NULL, which unique allows.
+    # server_default (not Python default) so an explicit NULL for a
+    # legacy duplicate row is stored as NULL instead of becoming 1.
+    singleton_key: Mapped[int | None] = mapped_column(Integer, unique=True, server_default="1")
     display_name: Mapped[str] = mapped_column(String(160), default="", nullable=False)
     display_name_ar: Mapped[str] = mapped_column(String(160), default="", nullable=False)
     professional_title: Mapped[str] = mapped_column(String(220), default="", nullable=False)

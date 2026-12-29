@@ -1,3 +1,4 @@
+import ssl
 from collections.abc import Generator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -112,8 +113,8 @@ def test_smtp_outbox_retries_outside_request_and_claims_once(client_db, monkeypa
                 return self
             def __exit__(self, *args):
                 return False
-            def starttls(self):
-                pass
+            def starttls(self, context=None):
+                assert context is not None and context.verify_mode == ssl.CERT_REQUIRED
             def login(self, *args):
                 pass
             def send_message(self, msg):

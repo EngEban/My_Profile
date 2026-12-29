@@ -111,6 +111,24 @@ def sanitize_reply(reply: str, lang: str, approved_texts=()) -> str | None:
         r"(أضمن|نضمن|يضمن|ضمان)\b",
         r"\bguarantee[ds]?\b",
         r"(أنا إيبان|انا ايبان|i am eban|i'm eban)\b",
+        # Acceptance / approval / taking the work, without "accept".
+        r"\b(i|we|eban|he)\s+(will\s+|can\s+|would\s+)?(take|takes|approve|approves)\s+(on\s+)?(your|the|this|my)\s+(project|job|work|request)\b",
+        r"\b(your\s+)?(project|job|work|request)\s+(is|was|has been)\s+(approved|accepted|confirmed)\b",
+        r"(المشروع|مشروعك|الطلب|الشغل)\s+(مقبول|تم قبوله|تمت الموافقة عليه)",
+        r"(تم قبول|تمت الموافقة على)\s+(المشروع|مشروعك|الطلب)",
+        # Start-date promises (weekday/tomorrow/next), EN + AR. Bare
+        # "start by discussing" has no date/object and stays allowed.
+        r"\b(i|we|eban|he)\s+(will\s+|can\s+)?(start|begin)\s+(on\s+)?(your|the|this)\s+(project|work|job)\b",
+        r"\b(start|begin|starting|beginning)\s+(on\s+)?(monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow|next\s+(week|month|monday))\b",
+        r"\b(ready|delivered|delivery|finish|finished|complete|done)\s+(by|on)\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow)\b",
+        r"(رح|سوف|بن|ب|ن)?\s*(نبلش|نبدأ|نبدا|يبلش|يبدأ|يبدا|بنبلش|بنبدأ|بنبدا|بيبلش|بيبدأ)\s+(بكرا|بكره|غداً|غدا|الاثنين|الإثنين|الثلاثاء|الأربعاء|الاربعاء|الخميس|الجمعة|السبت|الأحد|الاحد|الأسبوع الجاي|الاسبوع الجاي)",
+        r"(بنسلم|بنسلّم|بيسلم|التسليم)\s+(بكرا|بكره|غداً|غدا|يوم الاثنين|يوم الإثنين)",
+        # Bare amount as the price: "It will be 500", "total is 500".
+        # Unit/quantity lookahead keeps "it is 500ms/users" legitimate.
+        r"\b(it|that|this|the total|total)\s*(?:'ll|will|would|is|comes to)?\s*(?:be|is)?\s*\$?\s*" + num +
+        r"(?!\d)(?!\s*(?:ms|%|percent|users?|items?|records?|documents?|pages?|days?|weeks?|months?|years?|hours?|minutes?|seconds?)\b)",
+        r"(رح يكون|بيكون|المجموع|الإجمالي|الاجمالي)\s*(?:هو\s*)?" + num +
+        r"(?!\d)(?!\s*(?:يوم|أيام|ايام|أسبوع|اسبوع|شهر|سنة|سنين|ساعة|دقيقة|صفحة|مستخدم))",
     )
     if any(re.search(pattern, checked, re.IGNORECASE) for pattern in commitment_claims):
         return commitment_reply(lang)

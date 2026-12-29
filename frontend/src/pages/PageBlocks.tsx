@@ -1,6 +1,4 @@
-import ReactMarkdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
-import rehypeHighlight from 'rehype-highlight'
+import Markdown from '../components/Markdown'
 import { ArrowUpRight } from 'lucide-react'
 import { safeHref } from '../api/client'
 import type { Language } from '../site/SiteContext'
@@ -46,14 +44,14 @@ export function PageBlocks({ blocks, language }: { blocks: CustomPageBlock[]; la
       }
       if (block.type === 'text') {
         const content = textFor(block, 'content', language)
-        return <div className="custom-block-richtext markdown-body" key={key}><ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]}>{content}</ReactMarkdown></div>
+        return <div className="custom-block-richtext markdown-body" key={key}><Markdown>{content}</Markdown></div>
       }
       if (block.type === 'callout') {
         const content = textFor(block, 'content', language)
         return content ? <aside className="custom-block-callout" key={key}><p>{content}</p></aside> : null
       }
       if (block.type === 'image') {
-        return block.media_url ? <figure className="custom-block-image" key={key}><img src={block.media_url} alt={textFor(block, 'alt_text', language) || block.media_alt || ''} loading="lazy" /><figcaption>{textFor(block, 'caption', language)}</figcaption></figure> : null
+        return block.media_url ? <figure className="custom-block-image" key={key}><img src={block.media_url} alt={textFor(block, 'alt_text', language) || block.media_alt || ''} loading="lazy" decoding="async" /><figcaption>{textFor(block, 'caption', language)}</figcaption></figure> : null
       }
       if (block.type === 'button') {
         const label = textFor(block, 'label', language)

@@ -1,5 +1,5 @@
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
-import { Activity, BookOpen, BriefcaseBusiness, ChevronDown, ExternalLink, FileText, GraduationCap, Images, LayoutDashboard, LogOut, Mail, Menu, Search, Settings, ShieldCheck, UserRound, Wrench, X, Files } from 'lucide-react'
+import { Activity, BookOpen, BriefcaseBusiness, ChevronDown, ExternalLink, FileText, GraduationCap, Images, LayoutDashboard, LogOut, Mail, Menu, Settings, ShieldCheck, UserRound, Wrench, X, Files } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useAuth } from '../auth/AuthContext'
 import type { AgentSessionsResponse } from '../api/generated'

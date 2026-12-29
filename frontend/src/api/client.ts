@@ -70,6 +70,21 @@ export const queryClient = new QueryClient({
   },
 })
 
+/**
+ * Drop every cached admin response and the cached admin identity, so admin
+ * data does not linger in memory on a shared device after logout or a 401.
+ * Public queries (['api', 'public', …]) are kept, so public pages keep
+ * working without a refetch flash. Keys must match queryKeys in query.ts
+ * (admin resources live under ['api', 'admin', …], authMe is
+ * ['api', 'auth', 'me']); the auth entry is nulled rather than removed so
+ * the mounted AuthProvider does not immediately refetch /auth/me.
+ */
+export const clearAdminQueryCache = () => {
+  void queryClient.cancelQueries({ queryKey: ['api', 'admin'] })
+  queryClient.removeQueries({ queryKey: ['api', 'admin'] })
+  queryClient.setQueryData(['api', 'auth', 'me'], null)
+}
+
 api.interceptors.response.use(
   (response) => {
     const method = response.config.method?.toLowerCase()
@@ -82,6 +97,11 @@ api.interceptors.response.use(
   (error) => {
     const status = error?.response?.status as number | undefined
     const detail = error?.response?.data?.detail
+    const url = error?.config?.url || ''
+    if (status === 401 && (url.startsWith('/admin/') || url === '/auth/me')) {
+      // Session is gone: cached admin data must not outlive it.
+      clearAdminQueryCache()
+    }
     if (status === 401 && window.location.pathname.startsWith('/admin')) {
       window.dispatchEvent(new CustomEvent('portfolio:unauthorized'))
     }

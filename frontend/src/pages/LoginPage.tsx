@@ -1,21 +1,34 @@
-import { FormEvent, useState } from 'react'
+import { FormEvent, useEffect, useState } from 'react'
 import { ArrowRight, Eye, EyeOff, LockKeyhole, ShieldCheck } from 'lucide-react'
-import { Navigate, useNavigate } from 'react-router-dom'
+import { Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 
 export default function LoginPage() {
   const { admin, login, loading } = useAuth()
   const navigate = useNavigate()
+  const location = useLocation()
+  // Honour the page Protected sent us from (same-app admin paths only).
+  const rawFrom = (location.state as { from?: unknown } | null)?.from
+  const from = typeof rawFrom === 'string' && rawFrom.startsWith('/admin') && !rawFrom.startsWith('/admin/login') ? rawFrom : '/admin'
+  // Admin is English/LTR even when arriving from an Arabic public page.
+  useEffect(() => {
+    document.documentElement.lang = 'en'
+    document.documentElement.dir = 'ltr'
+    document.title = 'Sign in | Portfolio CMS'
+    let robots = document.head.querySelector<HTMLMetaElement>('meta[name="robots"]')
+    if (!robots) { robots = document.createElement('meta'); robots.name = 'robots'; document.head.appendChild(robots) }
+    robots.content = 'noindex, nofollow'
+  }, [])
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [totpCode, setTotpCode] = useState('')
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
-  if (!loading && admin) return <Navigate to="/admin" replace />
+  if (!loading && admin) return <Navigate to={from} replace />
   const submit = async (event: FormEvent) => {
     event.preventDefault(); setError(''); setSubmitting(true)
-    try { await login(email, password, totpCode.trim() || undefined); navigate('/admin') } catch (err) { setError(err instanceof Error ? err.message : 'Unable to sign in') } finally { setSubmitting(false) }
+    try { await login(email, password, totpCode.trim() || undefined); navigate(from, { replace: true }) } catch (err) { setError(err instanceof Error ? err.message : 'Unable to sign in') } finally { setSubmitting(false) }
   }
   return <div className="login-page">
     <div className="login-visual"><div className="login-grid" /><div className="login-brand"><div className="brand-mark">P<span>.</span></div><span>PORTFOLIO CMS</span></div><div className="login-visual-copy"><span className="eyebrow-light">YOUR DIGITAL PRESENCE, WELL MANAGED</span><h1>One place to shape<br /><em>your next chapter.</em></h1><p>Manage your projects, research, writing and professional story through one focused workspace.</p><div className="login-visual-foot"><span className="visual-line" /> CONTENT MANAGEMENT SYSTEM <span>01 / 01</span></div></div><div className="orbit orbit-one" /><div className="orbit orbit-two" /></div>

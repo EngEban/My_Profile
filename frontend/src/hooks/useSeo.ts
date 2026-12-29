@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { useLocation } from 'react-router-dom'
 import { useSite } from '../site/SiteContext'
+import defaultSocialImage from '../assets/identity/portrait.webp'
 
 type SeoOptions = {
   title?: string
@@ -9,7 +10,19 @@ type SeoOptions = {
   type?: 'website' | 'article'
   canonicalPath?: string
   structuredData?: Record<string, unknown> | null
+  noIndex?: boolean
 }
+
+/** Plain-text meta description: strip Markdown/HTML syntax from CMS text. */
+export const stripMarkdown = (value: string): string => value
+  .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+  .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+  .replace(/<[^>]+>/g, ' ')
+  .replace(/^[#>*+\-\s]+/gm, ' ')
+  .replace(/[*_`~]+/g, '')
+  .replace(/\s+/g, ' ')
+  .trim()
+  .slice(0, 300)
 
 function ensureMeta(attribute: 'name' | 'property', key: string, value: string) {
   let element = document.head.querySelector<HTMLMetaElement>(`meta[${attribute}="${key}"]`)
@@ -40,20 +53,20 @@ export function useSeo(options: SeoOptions = {}) {
   useEffect(() => {
     const baseTitle = seoDefaults?.title || siteTitle || 'Personal Portfolio'
     const pageTitle = options.title ? `${options.title} | ${baseTitle}` : baseTitle
-    const description = options.description || seoDefaults?.description || 'Software engineering projects, applied AI research and technical writing.'
+    const description = stripMarkdown(options.description || seoDefaults?.description || 'Software engineering projects, applied AI research and technical writing.')
     const canonicalBase = seoDefaults?.canonical_url?.replace(/\/$/, '')
     const canonicalPath = options.canonicalPath || location.pathname.replace(/^\/(ar|en)(?=\/|$)/, '') || '/'
     const canonical = `${canonicalBase || window.location.origin}${pathFor(canonicalPath)}`
     const otherLanguage = language === 'ar' ? 'en' : 'ar'
     const alternateCanonical = `${canonicalBase || window.location.origin}/${otherLanguage}${canonicalPath === '/' ? '' : canonicalPath}`
-    const image = options.image
-      ? (options.image.startsWith('http') ? options.image : `${window.location.origin}${options.image.startsWith('/') ? '' : '/'}${options.image}`)
-      : ''
+    const rawImage = options.image || defaultSocialImage
+    const image = rawImage.startsWith('http') ? rawImage : `${window.location.origin}${rawImage.startsWith('/') ? '' : '/'}${rawImage}`
 
     document.title = pageTitle
     document.documentElement.lang = language
     document.documentElement.dir = language === 'ar' ? 'rtl' : 'ltr'
     ensureMeta('name', 'description', description)
+    ensureMeta('name', 'robots', options.noIndex ? 'noindex, nofollow' : 'index, follow')
     ensureMeta('property', 'og:title', pageTitle)
     ensureMeta('property', 'og:description', description)
     ensureMeta('property', 'og:type', options.type || 'website')
@@ -61,13 +74,8 @@ export function useSeo(options: SeoOptions = {}) {
     ensureMeta('name', 'twitter:card', image ? 'summary_large_image' : 'summary')
     ensureMeta('name', 'twitter:title', pageTitle)
     ensureMeta('name', 'twitter:description', description)
-    if (image) {
-      ensureMeta('property', 'og:image', image)
-      ensureMeta('name', 'twitter:image', image)
-    } else {
-      document.head.querySelector('meta[property="og:image"]')?.remove()
-      document.head.querySelector('meta[name="twitter:image"]')?.remove()
-    }
+    ensureMeta('property', 'og:image', image)
+    ensureMeta('name', 'twitter:image', image)
     ensureLink('canonical', canonical)
     ensureLink('alternate', canonical, language)
     ensureLink('alternate', alternateCanonical, otherLanguage)
@@ -86,5 +94,5 @@ export function useSeo(options: SeoOptions = {}) {
     } else if (jsonLd) {
       jsonLd.remove()
     }
-  }, [language, location.pathname, options.title, options.description, options.image, options.type, options.canonicalPath, options.structuredData, seoDefaults, siteTitle, pathFor])
+  }, [language, location.pathname, options.title, options.description, options.image, options.type, options.canonicalPath, options.structuredData, options.noIndex, seoDefaults, siteTitle, pathFor])
 }

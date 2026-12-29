@@ -135,11 +135,18 @@ def next_intake_field(data: dict) -> str | None:
 
 
 def summary_text(data: dict, lang: str) -> str:
+    # The visitor's opening message often carries context the structured
+    # fields lose; keep it in the confirmation summary and the lead.
+    initial = str(data.get("initial_message") or "").strip()
+    if initial and initial == str(data.get("description") or "").strip():
+        initial = ""
     if lang == "ar":
-        return (f"هذا ما فهمته:\nالاسم: {data.get('name','')}\nالتواصل: {data.get('contact','')}\n"
+        opening = f"\nالرسالة الأولى: {initial}" if initial else ""
+        return (f"هذا ما فهمته:{opening}\nالاسم: {data.get('name','')}\nالتواصل: {data.get('contact','')}\n"
                 f"النوع: {data.get('request_type','')}\nالوصف: {data.get('description','')}\n"
                 f"الجدول الزمني: {data.get('timeline','')}\nهل أرسله لإيبان؟ (نعم/لا، أو عدّل حقل: قيمة)")
-    return (f"Here's what I understood:\nName: {data.get('name','')}\nContact: {data.get('contact','')}\n"
+    opening = f"\nOpening message: {initial}" if initial else ""
+    return (f"Here's what I understood:{opening}\nName: {data.get('name','')}\nContact: {data.get('contact','')}\n"
             f"Type: {data.get('request_type','')}\nDescription: {data.get('description','')}\n"
             f"Timeline: {data.get('timeline','')}\nShall I send it to Eban? (yes/no, or edit field: value)")
 

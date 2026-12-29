@@ -14,7 +14,6 @@ from app.models import (
     CustomPage,
     Education,
     Experience,
-    Profile,
     Project,
     ResearchItem,
     Skill,
@@ -31,12 +30,12 @@ from app.schemas.responses import (
 )
 from app.services.content import (
     escape_like,
+    get_profile,
     public_settings,
     published,
-    rate_limit_exceeded,
-    record_rate_limit_hit,
     serialize_public,
     serialize_public_many,
+    try_acquire_rate_limit,
 )
 
 router = APIRouter(prefix="/public", tags=["Public Website"])
@@ -99,8 +98,8 @@ def published_detail(db: Session, model, slug: str):
 
 @router.get("/profile", response_model=ProfileResponse, response_model_exclude_unset=True)
 def profile(db: Session = Depends(get_db)):
-    row = db.query(Profile).first()
-    return serialize_public(row, db, detail=True) if row else {}
+    row = get_profile(db)
+    return serialize_public(row, db, detail=True) if row else {"display_name": ""}
 
 @router.get("/projects", response_model=PublicPageResponse, response_model_exclude_unset=True)
 def projects(search: str | None = Query(default=None, max_length=120), category: str | None = Query(default=None, max_length=120), featured: bool | None = None,
@@ -168,11 +167,9 @@ def contact(payload: ContactInput, request: Request, db: Session = Depends(get_d
     ip = request.client.host if request.client else "unknown"
     ip_hash = hmac.new(app_settings.secret_key.encode("utf-8"), ip.encode("utf-8"), hashlib.sha256).hexdigest()
     email_hash = hmac.new(app_settings.secret_key.encode("utf-8"), str(payload.email).lower().encode("utf-8"), hashlib.sha256).hexdigest()
-    if (rate_limit_exceeded(db, "public_contact", ip_hash, limit=5, window_seconds=600)
-            or rate_limit_exceeded(db, "public_contact_email", email_hash, limit=5, window_seconds=600)):
+    if try_acquire_rate_limit(db, [("public_contact", ip_hash, 5, 600),
+                                   ("public_contact_email", email_hash, 5, 600)]) is None:
         raise HTTPException(status_code=429, detail="Too many messages. Please try again later.")
-    record_rate_limit_hit(db, "public_contact", ip_hash, window_seconds=600)
-    record_rate_limit_hit(db, "public_contact_email", email_hash, window_seconds=600)
     message = ContactMessage(
         name=payload.name.strip(), email=str(payload.email).lower(), subject=payload.subject.strip(),
         message=payload.message.strip(), ip_hash=ip_hash, status="unread",

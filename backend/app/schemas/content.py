@@ -1,3 +1,4 @@
+import re
 from datetime import date
 from typing import Any
 from urllib.parse import urlparse
@@ -24,14 +25,21 @@ def validate_safe_url(value: str) -> str:
         raise ValueError("URL must include a host")
     return value
 
-def _validate_date(value: str) -> str:
+def _validate_date(value: str, max_length: int = 30) -> str:
     value = (value or "").strip()
     if not value:
         return value
+    # Columns are String(30)/String(40): an unbounded tail after the
+    # YYYY-MM-DD prefix used to pass here and 500 on Postgres.
+    if len(value) > max_length:
+        raise ValueError(f"Date must be at most {max_length} characters")
     try:
         date.fromisoformat(value[:10])
     except ValueError as exc:
         raise ValueError("Date must use YYYY-MM-DD") from exc
+    tail = value[10:]
+    if tail and not re.fullmatch(r"[T ]\d{2}:\d{2}(:\d{2})?(\.\d+)?(Z|[+-]\d{2}:?\d{2})?", tail):
+        raise ValueError("Date must use YYYY-MM-DD")
     return value
 
 class InputBase(BaseModel):
@@ -58,6 +66,8 @@ class InputBase(BaseModel):
         for name in ("start_date", "completion_date", "publication_date", "issue_date", "end_date"):
             if hasattr(self, name):
                 setattr(self, name, _validate_date(getattr(self, name) or ""))
+        if hasattr(self, "published_at"):
+            self.published_at = _validate_date(self.published_at or "", max_length=40)
         refs = getattr(self, "references", None)
         if isinstance(refs, list):
             for ref in refs:
@@ -85,11 +95,11 @@ class InputBase(BaseModel):
 
 
 class ProjectInput(InputBase):
-    slug: str | None = None
+    slug: str | None = Field(default=None, max_length=220)
     title: str = Field(min_length=1, max_length=220)
     title_ar: str = Field(default="", max_length=220)
-    excerpt: str = Field(default="", max_length=600)
-    excerpt_ar: str = Field(default="", max_length=600)
+    excerpt: str = Field(default="", max_length=500)
+    excerpt_ar: str = Field(default="", max_length=500)
     description: str = ""
     description_ar: str = ""
     problem: str = ""
@@ -106,17 +116,17 @@ class ProjectInput(InputBase):
     challenges_ar: str = ""
     results: str = ""
     results_ar: str = ""
-    documentation_url: str = ""
+    documentation_url: str = Field(default="", max_length=600)
     features: list[str] = Field(default_factory=list)
     technologies: list[str] = Field(default_factory=list)
     tags: list[str] = Field(default_factory=list)
     category: str = Field(default="Other", max_length=120)
-    github_url: str = ""
-    live_url: str = ""
+    github_url: str = Field(default="", max_length=600)
+    live_url: str = Field(default="", max_length=600)
     project_status: str = Field(default="Completed", max_length=80)
-    start_date: str = ""
-    completion_date: str = ""
-    status: str = "draft"
+    start_date: str = Field(default="", max_length=30)
+    completion_date: str = Field(default="", max_length=30)
+    status: str = Field(default="draft", max_length=20)
     is_featured: bool = False
     sort_order: int = 0
     cover_media_id: int | None = None
@@ -126,7 +136,7 @@ class ProjectInput(InputBase):
 
 
 class ResearchInput(InputBase):
-    slug: str | None = None
+    slug: str | None = Field(default=None, max_length=220)
     title: str = Field(min_length=1, max_length=220)
     title_ar: str = Field(default="", max_length=220)
     abstract: str = ""
@@ -141,19 +151,19 @@ class ResearchInput(InputBase):
     technologies: list[str] = Field(default_factory=list)
     references: list[dict[str, Any]] = Field(default_factory=list)
     related_project_ids: list[int] = Field(default_factory=list)
-    paper_url: str = ""
+    paper_url: str = Field(default="", max_length=600)
     doi: str = Field(default="", max_length=255)
-    publication_date: str = ""
+    publication_date: str = Field(default="", max_length=30)
     pdf_media_id: int | None = None
     cover_media_id: int | None = None
-    status: str = "draft"
+    status: str = Field(default="draft", max_length=20)
     is_featured: bool = False
     seo_title: str = Field(default="", max_length=255)
     seo_description: str = Field(default="", max_length=500)
 
 
 class ArticleInput(InputBase):
-    slug: str | None = None
+    slug: str | None = Field(default=None, max_length=220)
     title: str = Field(min_length=1, max_length=220)
     title_ar: str = Field(default="", max_length=220)
     excerpt: str = Field(default="", max_length=600)
@@ -164,9 +174,9 @@ class ArticleInput(InputBase):
     category: str = Field(default="General", max_length=120)
     tags: list[str] = Field(default_factory=list)
     reading_time: int = Field(default=1, ge=1, le=300)
-    status: str = "draft"
+    status: str = Field(default="draft", max_length=20)
     is_featured: bool = False
-    published_at: str = ""
+    published_at: str = Field(default="", max_length=40)
     cover_media_id: int | None = None
     seo_title: str = Field(default="", max_length=255)
     seo_description: str = Field(default="", max_length=500)
@@ -175,11 +185,11 @@ class ArticleInput(InputBase):
 
 class SkillInput(InputBase):
     name: str = Field(min_length=1, max_length=120)
-    name_ar: str = Field(default="", max_length=200)
+    name_ar: str = Field(default="", max_length=120)
     category: str = Field(default="Other", max_length=120)
     icon: str = Field(default="", max_length=100)
-    description: str = ""
-    description_ar: str = ""
+    description: str = Field(default="", max_length=500)
+    description_ar: str = Field(default="", max_length=500)
     proficiency: int | None = Field(default=None, ge=0, le=100)
     sort_order: int = 0
     is_visible: bool = True
@@ -192,8 +202,8 @@ class ExperienceInput(InputBase):
     organization_ar: str = Field(default="", max_length=180)
     description: str = ""
     description_ar: str = ""
-    start_date: str = ""
-    end_date: str = ""
+    start_date: str = Field(default="", max_length=30)
+    end_date: str = Field(default="", max_length=30)
     location: str = Field(default="", max_length=180)
     location_ar: str = Field(default="", max_length=180)
     is_current: bool = False
@@ -210,8 +220,8 @@ class EducationInput(InputBase):
     field_of_study_ar: str = Field(default="", max_length=180)
     description: str = ""
     description_ar: str = ""
-    start_date: str = ""
-    end_date: str = ""
+    start_date: str = Field(default="", max_length=30)
+    end_date: str = Field(default="", max_length=30)
     sort_order: int = 0
     is_visible: bool = True
 
@@ -221,8 +231,8 @@ class CertificationInput(InputBase):
     name_ar: str = Field(default="", max_length=200)
     issuer: str = Field(default="", max_length=180)
     issuer_ar: str = Field(default="", max_length=180)
-    issue_date: str = ""
-    credential_url: str = ""
+    issue_date: str = Field(default="", max_length=30)
+    credential_url: str = Field(default="", max_length=600)
     description: str = ""
     description_ar: str = ""
     sort_order: int = 0
@@ -258,10 +268,19 @@ class ProfileInput(InputBase):
 
 class ContactInput(InputBase):
     name: str = Field(min_length=2, max_length=160)
-    email: EmailStr
+    email: EmailStr = Field(max_length=255)
     subject: str = Field(default="", max_length=220)
     message: str = Field(min_length=10, max_length=5000)
-    website: str = ""  # Honeypot: must remain empty.
+    website: str = Field(default="", max_length=200)  # Honeypot: must remain empty.
+
+    @field_validator("name", "subject", mode="before")
+    @classmethod
+    def _single_line(cls, value):
+        # Name/subject end up in an email Subject header; CR/LF there
+        # breaks message construction and silently exhausts the outbox.
+        if isinstance(value, str):
+            return re.sub(r"[\r\n]+", " ", value).strip()
+        return value
 
 
 class MediaAltTextInput(InputBase):
@@ -275,7 +294,7 @@ class CustomPageInput(InputBase):
     excerpt: str = Field(default="", max_length=600)
     excerpt_ar: str = Field(default="", max_length=600)
     blocks: list[dict[str, Any]] = Field(default_factory=list, max_length=100)
-    status: str = "draft"
+    status: str = Field(default="draft", max_length=20)
     show_in_navigation: bool = False
     navigation_label: str = Field(default="", max_length=120)
     navigation_label_ar: str = Field(default="", max_length=120)
