@@ -58,7 +58,8 @@ def _chunk(source: str, title: str, text: str, keywords=()) -> dict:
 
 def persona_chunks(persona: dict, lang: str) -> list[dict]:
     chunks: list[dict] = []
-    owner = persona.get("owner") if isinstance(persona.get("owner"), dict) else {}
+    raw_owner = persona.get("owner")
+    owner: dict = raw_owner if isinstance(raw_owner, dict) else {}
     positioning = owner.get(f"positioning_{lang}") or owner.get("positioning_en") or ""
     title = owner.get(f"title_{lang}") or owner.get("title_en") or ""
     if positioning:
