@@ -99,7 +99,7 @@ def published_detail(db: Session, model, slug: str):
 @router.get("/profile", response_model=ProfileResponse, response_model_exclude_unset=True)
 def profile(db: Session = Depends(get_db)):
     row = get_profile(db)
-    return serialize_public(row, db, detail=True) if row else {}
+    return serialize_public(row, db, detail=True) if row else {"display_name": ""}
 
 @router.get("/projects", response_model=PublicPageResponse, response_model_exclude_unset=True)
 def projects(search: str | None = Query(default=None, max_length=120), category: str | None = Query(default=None, max_length=120), featured: bool | None = None,
