@@ -13,7 +13,7 @@ from datetime import UTC, datetime, timedelta
 from typing import cast
 
 from fastapi import HTTPException
-from sqlalchemy import CursorResult, String, update
+from sqlalchemy import CursorResult, String, select, update
 from sqlalchemy import cast as sa_cast
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -603,16 +603,37 @@ def _terminalize_processing(db, visitor_message_id, reply, lang,
     update on the still-processing payload makes concurrent recovery
     attempts converge on one stable result (loser rolls back its
     reply message and returns the winner's payload).
+
+    The session row is locked with SELECT ... FOR UPDATE before the
+    mode decision, serializing recovery against admin transitions
+    (takeover/owner reply/release/close all UPDATE that row): if a
+    transition commits first, recovery re-reads the new mode under
+    the lock and inserts no agent reply; if recovery locks first,
+    the transition waits until the terminal payload commits. The
+    lock is held until commit. Lock order (session row, then
+    message rows) matches _finalize and the admin transitions, so
+    no lock-order inversion is introduced. On SQLite FOR UPDATE is
+    a no-op and the conditional payload update still converges
+    concurrent recovery; the authoritative race proof is the
+    PostgreSQL concurrency test module.
     """
     db.rollback()
     visitor_msg = db.get(AgentMessage, visitor_message_id)
     if visitor_msg is None:
         raise HTTPException(status_code=409,
                             detail="Message is still being processed; retry shortly.")
+    session = db.execute(
+        select(AgentSession)
+        .where(AgentSession.id == visitor_msg.session_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)).scalar_one_or_none()
+    # Another recovery worker may have terminalized the payload
+    # while this transaction waited for the session-row lock.
+    db.refresh(visitor_msg)
     payload = visitor_msg.response_payload or {}
     if payload.get("status") != "processing":
+        db.rollback()
         return {**payload, "duplicate": True}
-    session = db.get(AgentSession, visitor_msg.session_id)
     mode = session.mode if session else "closed"
     superseded = mode != "agent"
     if superseded:
