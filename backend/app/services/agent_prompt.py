@@ -49,7 +49,10 @@ Approved knowledge:
 def example_messages(lang: str) -> list[dict]:
     persona = load_persona()
     messages = []
-    for example in persona.get("examples") or []:
+    examples = persona.get("examples")
+    for example in examples if isinstance(examples, list) else []:
+        if not isinstance(example, dict):
+            continue
         if example.get("language") == lang and example.get("visitor") and example.get("assistant"):
             messages.append({"role": "user", "content": str(example["visitor"])})
             messages.append({"role": "assistant", "content": str(example["assistant"])})
@@ -129,6 +132,19 @@ def sanitize_reply(reply: str, lang: str, approved_texts=()) -> str | None:
         r"(?!\d)(?!\s*(?:ms|%|percent|users?|items?|records?|documents?|pages?|days?|weeks?|months?|years?|hours?|minutes?|seconds?)\b)",
         r"(رح يكون|بيكون|المجموع|الإجمالي|الاجمالي)\s*(?:هو\s*)?" + num +
         r"(?!\d)(?!\s*(?:يوم|أيام|ايام|أسبوع|اسبوع|شهر|سنة|سنين|ساعة|دقيقة|صفحة|مستخدم))",
+        # Free / waived fee promises, EN + AR dialect.
+        r"\b(for free|free of charge|no charge|at no cost|without (any )?(charge|cost|payment)|waive[ds]? (the )?(fee|cost|charge))\b",
+        r"(ببلاش|مجاناً|مجانا|مجاني|بدون مقابل|من غير فلوس|بدون فلوس|بدون ما تدفع|إعفاء من الرسوم|اعفاء من الرسوم)",
+        # Weekend / vague deadline promises.
+        r"\b(i|we|eban|he)\b[^.\n]{0,40}\b(this weekend|by the weekend|over the weekend|end of (the )?(week|month)|as soon as possible|soon)\b",
+        r"\b(ready|delivered|delivery|finish|finished|complete|done|start|begin)\b[^.\n]{0,30}\b(this weekend|by the weekend|end of (the )?(week|month)|soon)\b",
+        r"(بخلص|بيخلص|بنخلص|بنسلم|بنسلّم|بيسلم|التسليم|بنبلش|بنبدأ|بيبلش|بيبدأ)[^.\n]{0,30}(نهاية الأسبوع|نهايه الاسبوع|آخر الأسبوع|اخر الاسبوع|نهاية الشهر|بأسرع وقت|باسرع وقت|قريباً|قريبا|هالأسبوع|هالاسبوع)",
+        # Verbal discount / special-price promises.
+        r"\b(special (price|deal|offer)|half price|cheaper price|lower price|best price)\b",
+        r"(عرض خاص|سعر خاص|نص السعر|أرخص سعر|ارخص سعر|تخفيض خاص)",
+        # Implicit acceptance promises.
+        r"\b(consider it done|leave it to (me|us|eban)|we('| wi)ll handle (it|your project)|your project is in good hands)\b",
+        r"(اعتبره خالص|اعتبر الموضوع خالص|خليها علي|خليها علينا|مشروعك بأيد أمينة|مشروعك بايد امينه)",
     )
     if any(re.search(pattern, checked, re.IGNORECASE) for pattern in commitment_claims):
         return commitment_reply(lang)

@@ -128,7 +128,13 @@ def get_notification_row(db: Session) -> NotificationSettings:
     row = db.query(NotificationSettings).order_by(NotificationSettings.id).first()
     if row is not None:
         return row
+    encrypted_password = None
+    if settings.smtp_password and secret_box.secrets_configured():
+        # Seed the env password encrypted so the DB row is complete;
+        # without AGENT_SECRETS_KEY the env fallback supplies it instead.
+        encrypted_password = secret_box.encrypt_secret(settings.smtp_password)
     row = NotificationSettings(
+        smtp_password_encrypted=encrypted_password,
         enabled=bool(settings.smtp_host and settings.notify_email_to),
         smtp_host=settings.smtp_host or "",
         smtp_port=settings.smtp_port,
@@ -178,6 +184,7 @@ def _snapshot_from_rows(row: AgentControlSettings,
             "smtp_from": notif.smtp_from,
             "notify_email_to": notif.notify_email_to,
             "smtp_use_tls": notif.smtp_use_tls,
+            "owner_configured": bool(notif.owner_configured),
         },
     }
 
@@ -277,10 +284,21 @@ def _apply_provider(provider: AgentProvider, payload) -> None:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
+def _provider_snapshot(provider: AgentProvider) -> dict:
+    return {"id": provider.id, "name": provider.name,
+            "preset": provider.preset, "base_url": provider.base_url,
+            "model": provider.model, "priority": provider.priority,
+            "enabled": provider.enabled, "daily_cap": provider.daily_cap,
+            "has_api_key": bool(provider.api_key_encrypted)}
+
+
 def create_provider(db: Session, payload) -> dict:
     provider = AgentProvider(name="", base_url="", model="")
     _apply_provider(provider, payload)
     db.add(provider)
+    db.flush()
+    db.add(AgentControlRevision(
+        section="provider_created", snapshot=_provider_snapshot(provider)))
     db.commit()
     db.refresh(provider)
     return provider_response(db, provider)
@@ -290,6 +308,8 @@ def update_provider(db: Session, provider_id: int, payload) -> dict:
     provider = db.get(AgentProvider, provider_id)
     if provider is None:
         raise HTTPException(status_code=404, detail="Provider not found")
+    db.add(AgentControlRevision(
+        section="provider_updated", snapshot=_provider_snapshot(provider)))
     _apply_provider(provider, payload)
     db.commit()
     db.refresh(provider)
@@ -300,6 +320,8 @@ def delete_provider(db: Session, provider_id: int) -> dict:
     provider = db.get(AgentProvider, provider_id)
     if provider is None:
         raise HTTPException(status_code=404, detail="Provider not found")
+    db.add(AgentControlRevision(
+        section="provider_deleted", snapshot=_provider_snapshot(provider)))
     db.delete(provider)
     db.commit()
     return {"ok": True, "detail": "Provider deleted"}
@@ -315,7 +337,8 @@ def notification_response(row: NotificationSettings) -> dict:
         "smtp_use_tls": row.smtp_use_tls,
         "secrets_configured": secret_box.secrets_configured(),
         "env_fallback_active": bool(
-            not row.smtp_host and settings.smtp_host and settings.notify_email_to),
+            not row.owner_configured and settings.smtp_host
+            and settings.notify_email_to),
     }
 
 
@@ -333,10 +356,29 @@ def _validate_smtp_host(host: str, port: int) -> None:
         raise HTTPException(status_code=422, detail="smtp_host is not a valid hostname")
     if host.lower() in {"169.254.169.254", "metadata.google.internal"}:
         raise HTTPException(status_code=422, detail="smtp_host is not allowed")
+    from app.core.netguard import BlockedHostError, assert_public_host
+    try:
+        # Literal IPs checked now; hostnames resolved at connect time.
+        import ipaddress
+        ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    else:
+        try:
+            assert_public_host(
+                host, allow_internal=settings.smtp_allow_internal_host)
+        except BlockedHostError as exc:
+            raise HTTPException(status_code=422,
+                                detail="smtp_host is not a public address") from exc
 
 
 def update_notifications(db: Session, payload) -> dict:
     _validate_smtp_host(payload.smtp_host.strip(), payload.smtp_port)
+    if (payload.smtp_username.strip() and not payload.smtp_use_tls
+            and payload.smtp_port != 465):
+        raise HTTPException(status_code=422, detail=(
+            "SMTP credentials require TLS (enable STARTTLS or use "
+            "implicit-TLS port 465)"))
     row = get_notification_row(db)
     db.add(AgentControlRevision(
         section="notifications",
@@ -350,6 +392,7 @@ def update_notifications(db: Session, payload) -> dict:
     row.smtp_from = payload.smtp_from.strip()
     row.notify_email_to = payload.notify_email_to.strip()
     row.smtp_use_tls = payload.smtp_use_tls
+    row.owner_configured = True
     if payload.smtp_password:
         try:
             row.smtp_password_encrypted = secret_box.encrypt_secret(payload.smtp_password)
@@ -407,3 +450,44 @@ def test_notifications(db: Session) -> dict:
                 "detail": f"Send failed ({type(exc).__name__}). "
                           "Check host, port, username and app password."}
     return {"ok": True, "detail": f"Test email sent to {config['to']}."}
+
+
+def list_revisions(db: Session, page: int = 1, page_size: int = 20) -> dict:
+    """Paginated control-change history (snapshots never contain secrets)."""
+    page = max(1, page)
+    page_size = min(100, max(1, page_size))
+    total = db.query(AgentControlRevision).count()
+    rows = (db.query(AgentControlRevision)
+            .order_by(AgentControlRevision.id.desc())
+            .offset((page - 1) * page_size).limit(page_size).all())
+    return {"items": [{
+        "id": r.id, "section": r.section, "snapshot": r.snapshot,
+        "created_at": r.created_at.isoformat() if r.created_at else None,
+        "restorable": r.section in {"settings", "notifications"},
+    } for r in rows], "total": total, "page": page, "page_size": page_size}
+
+
+def restore_revision(db: Session, revision_id: int) -> dict:
+    """Restore a settings/notifications snapshot (secrets untouched)."""
+    revision = db.get(AgentControlRevision, revision_id)
+    if revision is None:
+        raise HTTPException(status_code=404, detail="Revision not found")
+    snap = revision.snapshot or {}
+    if revision.section == "settings":
+        from app.schemas.agent_control import AgentSettingsInput
+        payload = AgentSettingsInput(**{
+            k: v for k, v in snap.items()
+            if k in AgentSettingsInput.model_fields})
+        return {"ok": True, "section": "settings",
+                "settings": update_settings(db, payload)}
+    if revision.section == "notifications":
+        from app.schemas.agent_control import NotificationSettingsInput
+        notif_payload = NotificationSettingsInput(**{
+            k: v for k, v in snap.items()
+            if k in NotificationSettingsInput.model_fields
+            and k != "smtp_password"})
+        return {"ok": True, "section": "notifications",
+                "notifications": update_notifications(db, notif_payload)}
+    raise HTTPException(
+        status_code=422,
+        detail="Only settings/notifications revisions can be restored")

@@ -17,6 +17,8 @@ from app.schemas.agent_control import (
     ProviderInput,
     ProviderListResponse,
     ProviderResponse,
+    RestoreRevisionResponse,
+    RevisionListResponse,
     TestResultResponse,
 )
 from app.schemas.responses import (
@@ -194,6 +196,18 @@ def get_notifications(db: Session = Depends(get_db)):
 @admin_router.put("/control/notifications", response_model=NotificationSettingsResponse)
 def put_notifications(payload: NotificationSettingsInput, db: Session = Depends(get_db)):
     return agent_control.update_notifications(db, payload)
+
+
+@admin_router.get("/control/revisions", response_model=RevisionListResponse)
+def get_control_revisions(page: int = 1, page_size: int = 20,
+                          db: Session = Depends(get_db)):
+    return agent_control.list_revisions(db, page=page, page_size=page_size)
+
+
+@admin_router.post("/control/revisions/{revision_id}/restore",
+                   response_model=RestoreRevisionResponse)
+def post_restore_revision(revision_id: int, db: Session = Depends(get_db)):
+    return agent_control.restore_revision(db, revision_id)
 
 
 @admin_router.post("/control/notifications/test", response_model=TestResultResponse)

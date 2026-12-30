@@ -34,6 +34,12 @@ def _smtp_config(db: Session | None = None) -> dict | None:
     except Exception:  # noqa: BLE001 - notification config must not 500
         snap = None
     notif = (snap or {}).get("notification") or {}
+    # Owner saved dashboard settings: they win over env, including
+    # enabled=false. No env fallback past this point.
+    if notif.get("owner_configured") and not (
+            notif.get("enabled") and notif.get("smtp_host")
+            and notif.get("notify_email_to")):
+        return None
     if notif.get("enabled") and notif.get("smtp_host") and notif.get("notify_email_to"):
         password = None
         if notif.get("smtp_password_encrypted"):
@@ -42,6 +48,11 @@ def _smtp_config(db: Session | None = None) -> dict | None:
                 password = decrypt_secret(notif["smtp_password_encrypted"])
             except Exception:  # noqa: BLE001 - send will fail visibly in outbox
                 logger.warning("Stored SMTP password undecryptable")
+        if (password is None and not notif.get("owner_configured")
+                and settings.smtp_password
+                and (settings.smtp_host or "") == notif["smtp_host"]):
+            # Seeded before AGENT_SECRETS_KEY existed: env still holds it.
+            password = settings.smtp_password
         return {"host": notif["smtp_host"], "port": notif["smtp_port"],
                 "username": notif["smtp_username"] or None,
                 "password": password,
@@ -100,20 +111,41 @@ def _header(value: str) -> str:
 
 
 def _send_email(recipient: str, subject: str, body: str,
-                reply_to: str | None = None, config: dict | None = None) -> None:
+                reply_to: str | None = None, config: dict | None = None,
+                message_id: str | None = None) -> None:
+    """Send one email. Delivery is at-least-once: if the process dies
+    after the server accepts but before the outbox row is marked sent,
+    the row is retried; the stable Message-ID lets receivers dedupe."""
     config = config or _smtp_config()
     if config is None:
         raise RuntimeError("SMTP is not configured")
+    from app.core.netguard import assert_public_host
+    assert_public_host(config["host"],
+                       allow_internal=settings.smtp_allow_internal_host)
+    implicit_tls = config["port"] == 465
+    if config["username"] and config["password"] and not (
+            implicit_tls or config["use_tls"]):
+        raise RuntimeError("Refusing SMTP AUTH without TLS")
     msg = EmailMessage()
     msg["Subject"] = _header(subject)
     msg["From"] = _header(config["from"] or "portfolio@localhost")
     msg["To"] = _header(recipient)
+    if message_id:
+        msg["Message-ID"] = _header(message_id)
     if reply_to:
         msg["Reply-To"] = _header(reply_to)
     msg.set_content(body)
+    context = ssl.create_default_context()
+    if implicit_tls:
+        with smtplib.SMTP_SSL(config["host"], config["port"], timeout=10,
+                              context=context) as smtp:
+            if config["username"] and config["password"]:
+                smtp.login(config["username"], config["password"])
+            smtp.send_message(msg)
+        return
     with smtplib.SMTP(config["host"], config["port"], timeout=10) as smtp:
         if config["use_tls"]:
-            smtp.starttls(context=ssl.create_default_context())
+            smtp.starttls(context=context)
         if config["username"] and config["password"]:
             smtp.login(config["username"], config["password"])
         smtp.send_message(msg)
@@ -176,7 +208,8 @@ def process_outbox_once(db: Session, limit: int = 10,
         db.rollback()  # no DB transaction held during the SMTP call
         attempted += 1
         try:
-            _send_email(recipient, subject, body, reply_to, config=config)
+            _send_email(recipient, subject, body, reply_to, config=config,
+                        message_id=f"<outbox-{row_id}@portfolio>")
         except Exception as exc:  # retry with backoff, never break callers
             logger.exception("Notification outbox send failed (row %s)", row_id)
             exhausted = attempts >= settings.notification_outbox_max_attempts

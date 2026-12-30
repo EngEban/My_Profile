@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../api/client'
 import type { AgentLeadPageResponse, AgentLeadRecord, AgentMessageRecord, AgentSessionsResponse, AgentTranscriptResponse, AgentTransitionResponse } from '../api/generated'
 import { getData, queryKeys, useApiQuery } from '../api/query'
-import { KnowledgeTab, NotificationsTab, ProvidersTab, RulesTab } from './AgentControl'
+import { KnowledgeTab, NotificationsTab, ProvidersTab, RevisionsTab, RulesTab } from './AgentControl'
 
 type Lead = AgentLeadRecord
 type Msg = AgentMessageRecord
@@ -15,6 +15,7 @@ const TABS = [
   ['rules', 'Rules & limits'],
   ['providers', 'Providers'],
   ['notifications', 'Notifications'],
+  ['revisions', 'Change history'],
 ] as const
 
 export default function AgentPage() {
@@ -112,6 +113,7 @@ export default function AgentPage() {
     {tab === 'rules' && <RulesTab />}
     {tab === 'providers' && <ProvidersTab />}
     {tab === 'notifications' && <NotificationsTab />}
+    {tab === 'revisions' && <RevisionsTab />}
     {tab === 'decisions' && <>
     {(error || leadsQuery.error || sessionsQuery.error) && <p role="alert">{error || 'Could not load agent data.'} <button type="button" onClick={() => void load()}>Retry</button></p>}
     <h2>Leads ({leadTotal})</h2>

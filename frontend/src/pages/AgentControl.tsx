@@ -22,6 +22,14 @@ const keywordsText = (value: unknown) =>
 const parseKeywords = (value: string) =>
   value.split(',').map(part => part.trim()).filter(Boolean)
 
+function QueryError({ error, retry }: { error: unknown; retry: () => void }) {
+  const detail = error instanceof Error ? error.message : 'Request failed'
+  return <div role="alert" className="agent-control-error">
+    <p>Could not load this section: {detail}</p>
+    <button type="button" onClick={retry}>Retry</button>
+  </div>
+}
+
 function Notice({ message, error }: { message: string; error: string }) {
   if (error) return <p role="alert" className="agent-control-error">{error}</p>
   if (message) return <p role="status" className="agent-control-ok">{message}</p>
@@ -36,6 +44,7 @@ export function KnowledgeTab() {
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   useEffect(() => { if (query.data && !draft) setDraft(query.data) }, [query.data, draft])
+  if (query.isError && !draft) return <QueryError error={query.error} retry={() => void query.refetch()} />
   if (query.isPending || !draft) return <p role="status">Loading knowledge…</p>
   const knowledge = (draft.knowledge || {}) as Knowledge
   const setKnowledge = (next: Knowledge) =>
@@ -142,6 +151,7 @@ export function RulesTab() {
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   useEffect(() => { if (query.data && !draft) setDraft(query.data) }, [query.data, draft])
+  if (query.isError && !draft) return <QueryError error={query.error} retry={() => void query.refetch()} />
   if (query.isPending || !draft) return <p role="status">Loading rules…</p>
   const num = (field: keyof AgentSettingsResponse, label: string, step = '1') =>
     <label className="field-block">{label}
@@ -280,7 +290,8 @@ export function ProvidersTab() {
       the deterministic approved-knowledge reply is used. Keys are stored
       encrypted and never shown again.</p>
     {query.isPending && <p role="status">Loading providers…</p>}
-    {!query.isPending && items.length === 0 &&
+    {query.isError && <QueryError error={query.error} retry={() => void query.refetch()} />}
+    {!query.isPending && !query.isError && items.length === 0 &&
       <p className="muted">No dashboard providers yet. Add Groq or Gemini below,
         or the env-configured provider keeps working as fallback.</p>}
     {items.map(provider => <article key={provider.id} className="agent-lead-card">
@@ -356,6 +367,7 @@ export function NotificationsTab() {
   useEffect(() => {
     if (query.data && !draft) setDraft({ ...query.data, smtp_password: '' })
   }, [query.data, draft])
+  if (query.isError && !draft) return <QueryError error={query.error} retry={() => void query.refetch()} />
   if (query.isPending || !draft) return <p role="status">Loading notification settings…</p>
   const save = async () => {
     setError(''); setMessage('')
@@ -428,3 +440,53 @@ export function NotificationsTab() {
   </div>
 }
 
+
+
+type RevisionItem = {
+  id: number; section: string; created_at: string | null
+  restorable: boolean; snapshot: Record<string, unknown>
+}
+type RevisionList = { items: RevisionItem[]; total: number; page: number; page_size: number }
+
+export function RevisionsTab() {
+  const [page, setPage] = useState(1)
+  const query = useApiQuery<RevisionList>(
+    ['api', 'admin', 'agent', 'control', 'revisions', page],
+    '/admin/agent/control/revisions', { params: { page, page_size: 20 } })
+  const [message, setMessage] = useState('')
+  const [error, setError] = useState('')
+  const restore = async (item: RevisionItem) => {
+    if (!window.confirm(`Restore ${item.section} from revision #${item.id}?`)) return
+    setError(''); setMessage('')
+    try {
+      await api.post(`/admin/agent/control/revisions/${item.id}/restore`)
+      setMessage(`Restored ${item.section} from revision #${item.id}.`)
+      await query.refetch()
+    } catch (e) { setError(e instanceof Error ? e.message : 'Restore failed') }
+  }
+  const items = query.data?.items || []
+  const total = query.data?.total || 0
+  return <div>
+    <Notice message={message} error={error} />
+    <p className="muted">Every control change is recorded here before it is
+      applied. Snapshots never contain API keys or passwords. Settings and
+      notification snapshots can be restored; provider changes are audit-only.</p>
+    {query.isPending && <p role="status">Loading revisions…</p>}
+    {query.isError && <QueryError error={query.error} retry={() => void query.refetch()} />}
+    {!query.isPending && !query.isError && items.length === 0 &&
+      <p className="muted">No control changes recorded yet.</p>}
+    {items.map(item => <article key={item.id} className="agent-lead-card">
+      <header><strong>#{item.id} · {item.section}</strong>
+        {item.created_at ? ` · ${new Date(item.created_at).toLocaleString()}` : ''}</header>
+      {item.restorable &&
+        <button type="button" onClick={() => void restore(item)}>Restore this version</button>}
+    </article>)}
+    <div className="table-pagination">
+      <button type="button" disabled={page <= 1}
+        onClick={() => setPage(value => value - 1)}>Previous</button>
+      <span>Page {page} of {Math.max(1, Math.ceil(total / 20))}</span>
+      <button type="button" disabled={page >= Math.ceil(total / 20)}
+        onClick={() => setPage(value => value + 1)}>Next</button>
+    </div>
+  </div>
+}

@@ -23,6 +23,15 @@ COMMITMENT_PATTERNS = (
     r"\b(do|does|will|would|can) (you|he|eban) take (on )?(all|new|every)\b",
     r"((بتقبل|تقبل|تقبلوا|بيقبل|يقبل|قبول) (المشروع|مشروعي|مشروعك|الطلب|الشغل|كل|مشاريع|عملاء)|هل (بتقبل|تقبل|بتستقبل|تستقبل))",
     r"(بتاخد|بياخد|تاخد) (كل|مشاريع|عملاء|شغل)",
+    # Free / waived-fee asks, EN + AR dialect.
+    r"\b(for free|free of charge|no charge|at no cost|without (paying|charge)|waive (the )?(fee|cost))\b",
+    r"(ببلاش|مجانا|مجاني|بدون مقابل|من غير فلوس|بدون فلوس|اعفاء من (الرسوم|التكلفه)|بدون ما ادفع)",
+    # Weekend / vague-time asks.
+    r"\b(this weekend|by the weekend|over the weekend|end of (the )?(week|month)|sometime (soon|this week)|as soon as possible|\basap\b)\b",
+    r"(نهايه الاسبوع|اخر الاسبوع|نهايه الشهر|اخر الشهر|باسرع وقت|قريبا|هالاسبوع|هاد الاسبوع)",
+    # Verbal discount / deal asks.
+    r"\b(cheaper|lower (the )?price|best price|special (price|deal|offer)|half price|pay less)\b",
+    r"(ارخص|نزل السعر|خفف السعر|احسن سعر|عرض خاص|نص السعر|سعر خاص)",
 )
 
 

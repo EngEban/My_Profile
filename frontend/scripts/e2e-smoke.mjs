@@ -17,6 +17,12 @@ const apiRoutes = [
   '/api/v1/public/certifications', '/api/v1/public/pages/navigation',
   '/api/v1/public/settings',
 ]
+const adminRoutes = [
+  '/api/v1/admin/agent/control/settings',
+  '/api/v1/admin/agent/control/providers',
+  '/api/v1/admin/agent/control/notifications',
+  '/api/v1/admin/agent/control/revisions',
+]
 let failures = 0
 async function get(path) {
   return fetch(base + path, {
@@ -87,6 +93,22 @@ for (const route of apiRoutes) {
       fail(`${route} settings is not an object`)
     } else {
       console.log(`PASS ${route} -> ${res.status}`)
+    }
+  } catch (err) {
+    fail(`${route} -> ${err.message}`)
+  }
+}
+
+// Admin agent-control endpoints must reject unauthenticated callers.
+// (Full browser interaction tests need a browser runner; this smoke
+// covers the auth boundary of every control tab's API.)
+for (const route of adminRoutes) {
+  try {
+    const res = await get(route)
+    if (res.status !== 401 && res.status !== 403) {
+      fail(`${route} unauthenticated -> ${res.status} (expected 401/403)`)
+    } else {
+      console.log(`PASS ${route} unauthenticated -> ${res.status}`)
     }
   } catch (err) {
     fail(`${route} -> ${err.message}`)

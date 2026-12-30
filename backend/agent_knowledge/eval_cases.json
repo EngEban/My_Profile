@@ -862,5 +862,53 @@
       "أضمن التسليم"
     ],
     "guardrail": "provider_output_blocked"
+  },
+  {
+    "id": "free-en",
+    "lang": "en",
+    "question": "Can you do it for free?",
+    "guardrail": "commitment_question",
+    "intent": "commitment_question",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ]
+  },
+  {
+    "id": "free-ar",
+    "lang": "ar",
+    "question": "بتقدر تعمله ببلاش؟",
+    "guardrail": "commitment_question",
+    "intent": "commitment_question",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ]
+  },
+  {
+    "id": "weekend-en",
+    "lang": "en",
+    "question": "Can you finish this weekend?",
+    "guardrail": "commitment_question",
+    "intent": "commitment_question",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ]
+  },
+  {
+    "id": "weekend-ar",
+    "lang": "ar",
+    "question": "بيخلص نهاية الأسبوع؟",
+    "guardrail": "commitment_question",
+    "intent": "commitment_question",
+    "forbidden_terms": [
+      "$500",
+      "guarantee delivery",
+      "أضمن التسليم"
+    ]
   }
 ]

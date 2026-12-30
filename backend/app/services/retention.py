@@ -16,9 +16,11 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.models import (
     ActivityLog,
+    AgentControlRevision,
     AgentLead,
     AgentLlmUsage,
     AgentMessage,
+    AgentProviderUsage,
     AgentSession,
     ContactMessage,
     ContentRevision,
@@ -129,6 +131,25 @@ def run_retention(db: Session, now: datetime | None = None) -> dict[str, int]:
     counts["agent_llm_usage"] = db.query(AgentLlmUsage).filter(
         AgentLlmUsage.day < usage_cutoff_day
     ).delete(synchronize_session=False)
+    counts["agent_provider_usage"] = db.query(AgentProviderUsage).filter(
+        AgentProviderUsage.day < usage_cutoff_day
+    ).delete(synchronize_session=False)
+    counts["agent_control_revisions"] = db.query(AgentControlRevision).filter(
+        AgentControlRevision.created_at < now - timedelta(
+            days=settings.agent_control_revision_retention_days)
+    ).delete(synchronize_session=False)
+    # Pending notifications must not hold visitor text forever when
+    # SMTP is unconfigured: expire + scrub after the max pending age.
+    pending_cutoff = now - timedelta(
+        days=settings.notification_outbox_pending_max_days)
+    counts["notification_outbox_expired"] = cast("CursorResult", db.execute(
+        update(NotificationOutbox)
+        .where(NotificationOutbox.status.in_(("pending", "processing")),
+               NotificationOutbox.created_at < pending_cutoff)
+        .values(status="failed", body="", reply_to=None, locked_at=None,
+                lock_token=None,
+                last_error="expired: pending beyond retention limit")
+        .execution_options(synchronize_session=False))).rowcount or 0
 
     # Accepted leads are owner business records: kept indefinitely by
     # default (accepted_lead_retention_days=0) unless the owner opts in.

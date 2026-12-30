@@ -36,6 +36,10 @@ class Settings(BaseSettings):
     content_revision_retention_days: int = 365
     content_revision_max_per_entity: int = 50
     agent_llm_usage_retention_days: int = 90
+    agent_control_revision_retention_days: int = 365
+    # Pending outbox rows older than this expire and are scrubbed of
+    # personal text instead of waiting forever for SMTP config.
+    notification_outbox_pending_max_days: int = 7
     # Accepted leads are owner business records kept after the agent
     # session purge. 0 (default) keeps them until the owner deletes
     # them; set a positive value only as an explicit owner decision.
@@ -81,6 +85,10 @@ class Settings(BaseSettings):
     # (Fernet). Required only when storing secrets from the dashboard;
     # rotating it makes stored secrets undecryptable (re-enter them).
     agent_secrets_key: str | None = None
+    # SSRF opt-ins (operator-only): allow dashboard SMTP/provider hosts
+    # on private networks (e.g. an internal relay / local model LAN).
+    smtp_allow_internal_host: bool = False
+    agent_allow_internal_provider_hosts: bool = False
 
     @field_validator(
         "admin_email", "admin_password", "smtp_host", "smtp_username",

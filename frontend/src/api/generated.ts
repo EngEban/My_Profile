@@ -121,6 +121,12 @@ export type PublicPageResponse = { "items": Array<ContentRecordResponse>; "total
 
 export type ResearchInput = { "slug"?: string | null; "title": string; "title_ar"?: string; "abstract"?: string; "abstract_ar"?: string; "description"?: string; "description_ar"?: string; "methodology"?: string; "methodology_ar"?: string; "findings"?: string; "findings_ar"?: string; "category"?: string; "technologies"?: Array<string>; "references"?: Array<Record<string, unknown>>; "related_project_ids"?: Array<number>; "paper_url"?: string; "doi"?: string; "publication_date"?: string; "pdf_media_id"?: number | null; "cover_media_id"?: number | null; "status"?: string; "is_featured"?: boolean; "seo_title"?: string; "seo_description"?: string }
 
+export type RestoreRevisionResponse = { "ok": boolean; "section": string; "settings"?: AgentSettingsResponse | null; "notifications"?: NotificationSettingsResponse | null }
+
+export type RevisionItemResponse = { "id": number; "section": string; "snapshot": Record<string, unknown>; "created_at"?: string | null; "restorable"?: boolean }
+
+export type RevisionListResponse = { "items": Array<RevisionItemResponse>; "total": number; "page": number; "page_size": number }
+
 export type RevisionPageResponse = { "items": Array<RevisionRecord>; "total": number; "page": number; "page_size": number; [key: string]: unknown }
 
 export type RevisionRecord = { "id": number; "entity_type": string; "entity_id": number; "action": string; "created_at"?: string | null; "snapshot"?: Record<string, unknown>; [key: string]: unknown }

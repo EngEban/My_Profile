@@ -331,6 +331,14 @@ def _handle_confirmation(turn: _Turn) -> ConversationOutcome:
         state = {"intake": turn.intake, "awaiting_confirmation": True}
         return ConversationOutcome(reply=svc.summary_text(turn.intake, turn.lang), state=state)
     if svc.confirmation(turn.text) == "yes":
+        existing = (turn.db.query(AgentLead)
+                    .filter(AgentLead.session_id == turn.session.id).first())
+        if existing is not None:
+            return ConversationOutcome(
+                reply=("تم، وصل طلبك لإيبان مصنّفاً وجاهزاً للمراجعة، وهو بيرد عليك بنفسه بالقرار النهائي."
+                       if turn.lang == "ar" else
+                       "Done — your request reached Eban classified and ready for review. He will reply himself with the final decision."),
+                state={"lead_id": existing.id}, lead_created=True)
         cls = svc.classify(turn.intake)
         lead = AgentLead(session_id=turn.session.id,
                          summary=svc.summary_text(turn.intake, turn.lang),
@@ -503,10 +511,32 @@ def _finalize(db, session, visitor_msg, reply, lang, state,
               drop_reply_if_not_agent=False, expected_version=None):
     if session.mode == "agent":
         current_version = _state_version(session.state)
-        if expected_version is None or current_version == expected_version:
-            session.state = {**state, "_v": current_version + 1}
-        # else: another worker advanced the conversation while this turn
-        # was in flight; keep its newer state instead of clobbering it.
+        if expected_version is None:
+            expected_version = current_version
+        # Real compare-and-swap in SQL: only the worker whose expected
+        # version still matches may advance the state. A losing worker
+        # rolls back its whole transaction (including any lead it just
+        # created), so two workers can never double-finalize or create
+        # duplicate leads for one session. The unique index on
+        # agent_leads.session_id is the second line of defense.
+        from sqlalchemy import update as _update
+        result = db.execute(
+            _update(AgentSession)
+            .where(AgentSession.id == session.id,
+                   AgentSession.state_version == expected_version)
+            .values(state={**state, "_v": expected_version + 1},
+                    state_version=expected_version + 1))
+        if result.rowcount != 1:
+            db.rollback()
+            fresh = db.get(AgentSession, session.id)
+            fresh_state = dict((fresh.state if fresh else None) or {})
+            return {"reply": None, "language": lang,
+                    "lead_created": bool(fresh_state.get("lead_id")),
+                    "mode": fresh.mode if fresh else session.mode,
+                    "visitor_message_id": visitor_msg.id,
+                    "reply_message_id": None, "superseded": True}
+        session.state = {**state, "_v": expected_version + 1}
+        session.state_version = expected_version + 1
     elif drop_reply_if_not_agent:
         reply = None
     reply_msg = add_message(db, session, "agent", reply) if reply else None
@@ -575,6 +605,7 @@ def _complete_prepared(db, session, visitor_msg, outcome, lang, notify_owner=enq
     """End the DB transaction before any provider call, then reload rows."""
     session_id, visitor_message_id = session.id, visitor_msg.id
     session.state = {**outcome.state, "_v": base_version + 1}
+    session.state_version = base_version + 1
     if visitor_msg.client_message_id:
         visitor_msg.response_payload = {
             "status": "processing",
@@ -590,7 +621,10 @@ def _complete_prepared(db, session, visitor_msg, outcome, lang, notify_owner=enq
     try:
         answer = agent_brain.complete_prepared(
             outcome.prepared, lang,
-            reserve_provider_call=lambda pid=None, cap=None: _reserve_llm_call(db, pid, cap))
+            reserve_provider_call=lambda pid=None, cap=None: _reserve_llm_call(db, pid, cap),
+            record_tokens=lambda pid, tokens: __import__(
+                "app.services.agent_providers", fromlist=["record_provider_tokens"]
+            ).record_provider_tokens(db, pid, tokens))
     except Exception:  # noqa: BLE001 - provider failure must fall back deterministically
         answer = None
     session = db.get(AgentSession, session_id)
