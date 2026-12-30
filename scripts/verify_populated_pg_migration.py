@@ -9,13 +9,22 @@ on a populated database, not only an empty one:
   -> real CAS conditional update -> downgrade 0013 -> verify versions
   preserved -> upgrade head -> verify again.
 
-Runs against a dedicated database (created and dropped here) derived
-from DATABASE_URL, so the suite's own test database is never touched.
-A SQLite DATABASE_URL runs the same script logic against a temp file
-for local smoke-testing; the authoritative run is PostgreSQL in CI.
+Runs against a dedicated database derived from DATABASE_URL, so the
+suite's own test database is never touched. A SQLite DATABASE_URL
+runs the same script logic against a temp file for local
+smoke-testing; the authoritative run is PostgreSQL in CI.
+
+Safety: PostgreSQL mode creates and drops a database, so it refuses
+to run without the explicit opt-in ALLOW_CREATE_DROP_MIGRATION_DB=1
+(set only by the dedicated CI step). Every invocation generates a
+unique database name (portfolio_migration_check_<random hex>) and
+only ever terminates/drops the exact database it created itself; a
+pre-existing database is never touched, and a failed creation
+triggers no cleanup against an unowned database.
 """
 import json
 import os
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -26,7 +35,7 @@ from sqlalchemy import create_engine, text
 
 REPO = Path(__file__).resolve().parents[1]
 BACKEND = REPO / "backend"
-DEDICATED_DB = "portfolio_migration_check"
+OPT_IN_ENV = "ALLOW_CREATE_DROP_MIGRATION_DB"
 STATES = [{"_v": 12, "intake": {"name": "A"}}, {"_v": 0},
           {"intake_field": "name"}, {"_v": None}, {"_v": "bad"},
           {"_v": "7"}]
@@ -110,33 +119,74 @@ def check(url: str) -> None:
     print("populated migration check: PASS")
 
 
+def generate_db_name() -> str:
+    """Unique, identifier-safe database name for one invocation.
+
+    Lowercase letters/digits/underscore only, well within
+    PostgreSQL's 63-byte identifier limit, from a CSPRNG so a
+    collision with a pre-existing database is not a practical
+    concern — and if creation still fails, nothing is dropped.
+    """
+    return f"portfolio_migration_check_{secrets.token_hex(8)}"
+
+
+def _terminate_and_drop(admin, db_name: str) -> None:
+    with admin.connect() as conn:
+        conn.execute(text(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity"
+            " WHERE datname = :db AND pid <> pg_backend_pid()"),
+            {"db": db_name})
+        conn.execute(text(f'DROP DATABASE "{db_name}"'))
+
+
+def run_postgres(base_url: str, check_fn=None) -> None:
+    """Create a unique database, verify migrations, drop only it."""
+    if os.environ.get(OPT_IN_ENV) != "1":
+        raise PermissionError(
+            f"PostgreSQL mode creates/drops a database; set {OPT_IN_ENV}=1 "
+            "explicitly to opt in (CI does this in its dedicated step)")
+    check_fn = check_fn or check
+    db_name = generate_db_name()
+    parsed = urlparse(base_url)
+    dedicated = urlunparse(parsed._replace(path=f"/{db_name}"))
+    admin = create_engine(base_url, isolation_level="AUTOCOMMIT")
+    created = False
+    primary: BaseException | None = None
+    try:
+        with admin.connect() as conn:
+            # No IF EXISTS / pre-drop: if this name somehow exists,
+            # creation fails and the existing database is untouched.
+            conn.execute(text(f'CREATE DATABASE "{db_name}"'))
+        created = True
+        check_fn(dedicated)
+    except BaseException as exc:  # noqa: BLE001 - re-raised after cleanup
+        primary = exc
+    finally:
+        if created:
+            try:
+                _terminate_and_drop(admin, db_name)
+            except Exception as cleanup_exc:
+                print(f"cleanup of {db_name} failed: {cleanup_exc}",
+                      file=sys.stderr)
+                if primary is None:
+                    admin.dispose()
+                    raise
+                # Preserve the original failure; cleanup error is
+                # reported above and chained as its context.
+                primary.__context__ = cleanup_exc
+        admin.dispose()
+    if primary is not None:
+        raise primary
+
+
 def main() -> int:
     base_url = os.environ.get("DATABASE_URL", "")
     if base_url.startswith("postgresql"):
-        parsed = urlparse(base_url)
-        dedicated = urlunparse(parsed._replace(path=f"/{DEDICATED_DB}"))
-        admin = create_engine(base_url, isolation_level="AUTOCOMMIT")
-        try:
-            with admin.connect() as conn:
-                conn.execute(text(
-                    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity"
-                    " WHERE datname = :db AND pid <> pg_backend_pid()"),
-                    {"db": DEDICATED_DB})
-                conn.execute(text(f'DROP DATABASE IF EXISTS "{DEDICATED_DB}"'))
-                conn.execute(text(f'CREATE DATABASE "{DEDICATED_DB}"'))
-            try:
-                check(dedicated)
-            finally:
-                with admin.connect() as conn:
-                    conn.execute(text(
-                        "SELECT pg_terminate_backend(pid)"
-                        " FROM pg_stat_activity"
-                        " WHERE datname = :db AND pid <> pg_backend_pid()"),
-                        {"db": DEDICATED_DB})
-                    conn.execute(text(
-                        f'DROP DATABASE IF EXISTS "{DEDICATED_DB}"'))
-        finally:
-            admin.dispose()
+        if os.environ.get(OPT_IN_ENV) != "1":
+            print(f"refusing PostgreSQL mode without {OPT_IN_ENV}=1",
+                  file=sys.stderr)
+            return 2
+        run_postgres(base_url)
         return 0
     if base_url.startswith("sqlite"):
         with tempfile.TemporaryDirectory() as tmp:

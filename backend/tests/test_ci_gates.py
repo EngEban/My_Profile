@@ -36,6 +36,11 @@ def test_postgres_job_runs_full_suite_not_only_health():
     postgres_job = workflow.split("postgres-migrations:", 1)[1].split("\n  frontend:", 1)[0]
     assert "python -m pytest" in postgres_job
     assert "tests/test_health.py" not in postgres_job, "PostgreSQL job must run the full suite"
+    # Populated migration script needs its explicit create/drop opt-in,
+    # and the PG row-lock concurrency tests must run (never skip).
+    assert 'ALLOW_CREATE_DROP_MIGRATION_DB: "1"' in postgres_job
+    assert "PG_CONCURRENCY_REQUIRED" in postgres_job
+    assert "tests/test_pg_stale_recovery_concurrency.py" in postgres_job
 
 
 def test_backend_dev_requirements_include_quality_tools():
