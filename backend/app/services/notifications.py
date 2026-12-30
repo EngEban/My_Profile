@@ -25,17 +25,51 @@ logger = logging.getLogger(__name__)
 STALE_LOCK_SECONDS = 300
 
 
-def _configured() -> bool:
-    return bool(settings.smtp_host and settings.notify_email_to)
+def _smtp_config(db: Session | None = None) -> dict | None:
+    """Resolved SMTP config: dashboard settings win, env is fallback."""
+    snap = None
+    try:
+        from app.services.agent_control import refresh_snapshot, snapshot
+        snap = refresh_snapshot(db) if db is not None else snapshot()
+    except Exception:  # noqa: BLE001 - notification config must not 500
+        snap = None
+    notif = (snap or {}).get("notification") or {}
+    if notif.get("enabled") and notif.get("smtp_host") and notif.get("notify_email_to"):
+        password = None
+        if notif.get("smtp_password_encrypted"):
+            try:
+                from app.core.secrets import decrypt_secret
+                password = decrypt_secret(notif["smtp_password_encrypted"])
+            except Exception:  # noqa: BLE001 - send will fail visibly in outbox
+                logger.warning("Stored SMTP password undecryptable")
+        return {"host": notif["smtp_host"], "port": notif["smtp_port"],
+                "username": notif["smtp_username"] or None,
+                "password": password,
+                "from": notif["smtp_from"] or notif["smtp_username"],
+                "to": notif["notify_email_to"],
+                "use_tls": notif["smtp_use_tls"]}
+    if settings.smtp_host:
+        return {"host": settings.smtp_host, "port": settings.smtp_port,
+                "username": settings.smtp_username,
+                "password": settings.smtp_password,
+                "from": settings.smtp_from or settings.smtp_username,
+                "to": settings.notify_email_to or "",
+                "use_tls": settings.smtp_use_tls}
+    return None
+
+
+def _configured(db: Session | None = None) -> bool:
+    return _smtp_config(db) is not None
 
 
 def enqueue_notification(db: Session, kind: str, subject: str, body: str,
                          reply_to: str | None = None) -> NotificationOutbox | None:
     """Queue an owner email; returns None when SMTP notification is disabled."""
-    if not _configured():
+    config = _smtp_config(db)
+    if config is None or not config["to"]:
         return None
     row = NotificationOutbox(
-        kind=kind, recipient=settings.notify_email_to or "",
+        kind=kind, recipient=config["to"],
         subject=re.sub(r"[\r\n]+", " ", subject or "")[:500], body=body,
         reply_to=re.sub(r"[\r\n]+", " ", reply_to) if reply_to else reply_to,
         status="pending", attempts=0,
@@ -66,19 +100,22 @@ def _header(value: str) -> str:
 
 
 def _send_email(recipient: str, subject: str, body: str,
-                reply_to: str | None = None) -> None:
+                reply_to: str | None = None, config: dict | None = None) -> None:
+    config = config or _smtp_config()
+    if config is None:
+        raise RuntimeError("SMTP is not configured")
     msg = EmailMessage()
     msg["Subject"] = _header(subject)
-    msg["From"] = _header(settings.smtp_from or settings.smtp_username or "portfolio@localhost")
+    msg["From"] = _header(config["from"] or "portfolio@localhost")
     msg["To"] = _header(recipient)
     if reply_to:
         msg["Reply-To"] = _header(reply_to)
     msg.set_content(body)
-    with smtplib.SMTP(settings.smtp_host or "localhost", settings.smtp_port, timeout=10) as smtp:
-        if settings.smtp_use_tls:
+    with smtplib.SMTP(config["host"], config["port"], timeout=10) as smtp:
+        if config["use_tls"]:
             smtp.starttls(context=ssl.create_default_context())
-        if settings.smtp_username and settings.smtp_password:
-            smtp.login(settings.smtp_username, settings.smtp_password)
+        if config["username"] and config["password"]:
+            smtp.login(config["username"], config["password"])
         smtp.send_message(msg)
 
 
@@ -107,7 +144,8 @@ def process_outbox_once(db: Session, limit: int = 10,
                         now: datetime | None = None) -> dict:
     """Send due outbox rows once. Safe to run from several workers."""
     now = now or datetime.now(UTC)
-    if not _configured():
+    config = _smtp_config(db)
+    if config is None:
         return {"attempted": 0, "sent": 0, "failed": 0}
     stale_before = now - timedelta(seconds=STALE_LOCK_SECONDS)
     candidate_ids = [row_id for (row_id,) in (
@@ -138,7 +176,7 @@ def process_outbox_once(db: Session, limit: int = 10,
         db.rollback()  # no DB transaction held during the SMTP call
         attempted += 1
         try:
-            _send_email(recipient, subject, body, reply_to)
+            _send_email(recipient, subject, body, reply_to, config=config)
         except Exception as exc:  # retry with backoff, never break callers
             logger.exception("Notification outbox send failed (row %s)", row_id)
             exhausted = attempts >= settings.notification_outbox_max_attempts

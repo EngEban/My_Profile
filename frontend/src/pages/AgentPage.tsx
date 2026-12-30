@@ -2,13 +2,23 @@ import { useEffect, useState } from 'react'
 import { api } from '../api/client'
 import type { AgentLeadPageResponse, AgentLeadRecord, AgentMessageRecord, AgentSessionsResponse, AgentTranscriptResponse, AgentTransitionResponse } from '../api/generated'
 import { getData, queryKeys, useApiQuery } from '../api/query'
+import { KnowledgeTab, NotificationsTab, ProvidersTab, RulesTab } from './AgentControl'
 
 type Lead = AgentLeadRecord
 type Msg = AgentMessageRecord
 
 const STATUSES = ['new', 'reviewing', 'waiting_client', 'accepted', 'rejected', 'deferred']
 
+const TABS = [
+  ['decisions', 'Decisions'],
+  ['knowledge', 'Knowledge'],
+  ['rules', 'Rules & limits'],
+  ['providers', 'Providers'],
+  ['notifications', 'Notifications'],
+] as const
+
 export default function AgentPage() {
+  const [tab, setTab] = useState<(typeof TABS)[number][0]>('decisions')
   const [drafts, setDrafts] = useState<Record<number, string>>({})
   const [selected, setSelected] = useState<number | null>(null)
   const [error, setError] = useState('')
@@ -93,6 +103,16 @@ export default function AgentPage() {
   return <div>
     <h1>Profile agent</h1>
     <p className="muted">Classified requests recorded by the AI assistant. It never promises a price, date, or acceptance — the final decision is yours.</p>
+    <div role="tablist" aria-label="Agent control" className="agent-control-tabs">
+      {TABS.map(([key, label]) => <button key={key} type="button" role="tab"
+        aria-selected={tab === key} className={tab === key ? 'active' : ''}
+        onClick={() => setTab(key)}>{label}</button>)}
+    </div>
+    {tab === 'knowledge' && <KnowledgeTab />}
+    {tab === 'rules' && <RulesTab />}
+    {tab === 'providers' && <ProvidersTab />}
+    {tab === 'notifications' && <NotificationsTab />}
+    {tab === 'decisions' && <>
     {(error || leadsQuery.error || sessionsQuery.error) && <p role="alert">{error || 'Could not load agent data.'} <button type="button" onClick={() => void load()}>Retry</button></p>}
     <h2>Leads ({leadTotal})</h2>
     {leadsQuery.isPending ? <p className="muted" role="status">Loading leads…</p> : leads.length === 0 && <p className="muted">No leads yet.</p>}
@@ -138,6 +158,6 @@ export default function AgentPage() {
         : transcript.length === 0 && <p className="muted">No messages.</p>}
       {transcript.map(m => <p key={m.id}><strong>{m.role}:</strong> {m.content}</p>)}
       {transcriptHasMore && <button type="button" disabled={loadingMore} onClick={() => void loadMoreTranscript()}>{loadingMore ? 'Loading…' : 'Load more messages'}</button>}
-    </section>}
+    </section>}</>}
   </div>
 }

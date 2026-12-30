@@ -159,7 +159,12 @@ def rank_chunks(chunks: list[dict], text: str, limit: int | None = None) -> list
                 and coverage >= RELEVANCE_COVERAGE_THRESHOLD):
             scored.append((score, {**chunk, "score": round(score, 4)}))
     scored.sort(key=lambda item: -item[0])
-    return [chunk for _, chunk in scored[:(limit or settings.agent_retrieval_limit)]]
+    effective = limit
+    if effective is None:
+        from app.services.agent_control import snapshot
+        snap = snapshot()
+        effective = snap["retrieval_limit"] if snap else settings.agent_retrieval_limit
+    return [chunk for _, chunk in scored[:effective]]
 
 
 def all_chunks(db, lang: str) -> list[dict]:

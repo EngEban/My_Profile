@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Index, Integer, String, Text, text
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -390,3 +390,80 @@ class RetentionState(Base):
     __tablename__ = "retention_state"
     id: Mapped[int] = mapped_column(primary_key=True)
     last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class AgentControlSettings(TimestampMixin, Base):
+    """Singleton dashboard control row for the profile agent.
+
+    Knowledge mirrors the persona.json structure (owner/services/
+    approved_facts/faq, EN+AR) so retrieval code is unchanged; the row
+    is seeded from persona.json + env on first use.
+    """
+    __tablename__ = "agent_control_settings"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    singleton_key: Mapped[int | None] = mapped_column(Integer, unique=True, server_default="1")
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    knowledge: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    extra_instructions_en: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    extra_instructions_ar: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    forbidden_topics: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    max_messages_per_session: Mapped[int] = mapped_column(Integer, default=40, nullable=False)
+    retention_days: Mapped[int] = mapped_column(Integer, default=365, nullable=False)
+    retrieval_limit: Mapped[int] = mapped_column(Integer, default=6, nullable=False)
+    message_ip_limit: Mapped[int] = mapped_column(Integer, default=60, nullable=False)
+    message_ip_window_seconds: Mapped[int] = mapped_column(Integer, default=3600, nullable=False)
+    message_session_limit: Mapped[int] = mapped_column(Integer, default=20, nullable=False)
+    message_session_window_seconds: Mapped[int] = mapped_column(Integer, default=60, nullable=False)
+    new_visitor_email_limit: Mapped[int] = mapped_column(Integer, default=10, nullable=False)
+    new_visitor_email_window_seconds: Mapped[int] = mapped_column(Integer, default=3600, nullable=False)
+    llm_temperature: Mapped[float] = mapped_column(Float, default=0.4, nullable=False)
+    llm_max_tokens: Mapped[int] = mapped_column(Integer, default=600, nullable=False)
+    llm_timeout_seconds: Mapped[int] = mapped_column(Integer, default=10, nullable=False)
+    llm_max_tool_rounds: Mapped[int] = mapped_column(Integer, default=3, nullable=False)
+
+
+class AgentProvider(TimestampMixin, Base):
+    """One LLM provider in the fallback chain; key stored encrypted."""
+    __tablename__ = "agent_providers"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    preset: Mapped[str] = mapped_column(String(40), default="custom", nullable=False)
+    base_url: Mapped[str] = mapped_column(String(600), nullable=False)
+    model: Mapped[str] = mapped_column(String(200), nullable=False)
+    api_key_encrypted: Mapped[str | None] = mapped_column(Text)
+    priority: Mapped[int] = mapped_column(Integer, default=100, nullable=False, index=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    daily_cap: Mapped[int] = mapped_column(Integer, default=200, nullable=False)
+
+
+class AgentProviderUsage(Base):
+    __tablename__ = "agent_provider_usage"
+    provider_id: Mapped[int] = mapped_column(
+        ForeignKey("agent_providers.id", ondelete="CASCADE"), primary_key=True)
+    day: Mapped[str] = mapped_column(String(10), primary_key=True)  # UTC YYYY-MM-DD
+    calls: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    total_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+
+class NotificationSettings(TimestampMixin, Base):
+    """Singleton SMTP settings; password stored encrypted."""
+    __tablename__ = "notification_settings"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    singleton_key: Mapped[int | None] = mapped_column(Integer, unique=True, server_default="1")
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    smtp_host: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    smtp_port: Mapped[int] = mapped_column(Integer, default=587, nullable=False)
+    smtp_username: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    smtp_password_encrypted: Mapped[str | None] = mapped_column(Text)
+    smtp_from: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    notify_email_to: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    smtp_use_tls: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+
+class AgentControlRevision(Base):
+    """Snapshot before a control-settings change (never contains secrets)."""
+    __tablename__ = "agent_control_revisions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    section: Mapped[str] = mapped_column(String(40), nullable=False)
+    snapshot: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)

@@ -43,11 +43,13 @@ def add_message(db, session, role, content, channel="text", client_message_id=No
 
 def enqueue_new_visitor(db, subject, body):
     """Queue a new-visitor email subject to a global throttle."""
+    from app.services.agent_control import refresh_snapshot
+    snap = refresh_snapshot(db)
     key = hash_value("agent-new-visitor-email")
     if try_acquire_rate_limit(
             db, [("agent_new_visitor_email", key,
-                  settings.agent_new_visitor_email_limit,
-                  settings.agent_new_visitor_email_window_seconds)],
+                  snap["new_visitor_email_limit"],
+                  snap["new_visitor_email_window_seconds"])],
             commit=False) is None:
         return None
     return enqueue_notification(db, "new_visitor", subject, body)

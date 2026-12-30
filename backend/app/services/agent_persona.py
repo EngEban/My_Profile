@@ -17,6 +17,14 @@ _CACHE_LOCK = threading.Lock()
 
 
 def load_persona(path: str | None = None) -> dict:
+    if path is None:
+        try:
+            from app.services.agent_control import snapshot
+            snap = snapshot()
+        except Exception:  # noqa: BLE001 - degrade to file persona
+            snap = None
+        if snap is not None and snap.get("knowledge"):
+            return snap["knowledge"]
     configured = path or settings.agent_knowledge_path
     candidates = [Path(configured)]
     if not candidates[0].is_absolute():

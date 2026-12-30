@@ -9,6 +9,16 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_admin
 from app.db.session import get_db
+from app.schemas.agent_control import (
+    AgentSettingsInput,
+    AgentSettingsResponse,
+    NotificationSettingsInput,
+    NotificationSettingsResponse,
+    ProviderInput,
+    ProviderListResponse,
+    ProviderResponse,
+    TestResultResponse,
+)
 from app.schemas.responses import (
     AgentLeadPageResponse,
     AgentLeadRecord,
@@ -19,7 +29,7 @@ from app.schemas.responses import (
     AgentTranscriptResponse,
     AgentTransitionResponse,
 )
-from app.services import agent_admin, agent_brain, agent_conversation  # noqa: F401
+from app.services import agent_admin, agent_brain, agent_control, agent_conversation  # noqa: F401
 from app.services.agent_common import enqueue_new_visitor as _enqueue_new_visitor
 from app.services.agent_conversation import MessageCommand
 from app.services.notifications import enqueue_owner
@@ -135,3 +145,57 @@ def release(session_id: int, db: Session = Depends(get_db)):
 @admin_router.post("/sessions/{session_id}/close", response_model=AgentTransitionResponse, response_model_exclude_unset=True)
 def close(session_id: int, db: Session = Depends(get_db)):
     return agent_admin.close(db, session_id)
+
+
+# --- Agent control dashboard (settings / providers / notifications) ---
+
+@admin_router.get("/control/settings", response_model=AgentSettingsResponse)
+def get_control_settings(db: Session = Depends(get_db)):
+    return agent_control.settings_response(agent_control.get_settings_row(db))
+
+
+@admin_router.put("/control/settings", response_model=AgentSettingsResponse)
+def put_control_settings(payload: AgentSettingsInput, db: Session = Depends(get_db)):
+    return agent_control.update_settings(db, payload)
+
+
+@admin_router.get("/control/providers", response_model=ProviderListResponse)
+def get_providers(db: Session = Depends(get_db)):
+    return agent_control.list_providers(db)
+
+
+@admin_router.post("/control/providers", response_model=ProviderResponse)
+def post_provider(payload: ProviderInput, db: Session = Depends(get_db)):
+    return agent_control.create_provider(db, payload)
+
+
+@admin_router.patch("/control/providers/{provider_id}", response_model=ProviderResponse)
+def patch_provider(provider_id: int, payload: ProviderInput,
+                   db: Session = Depends(get_db)):
+    return agent_control.update_provider(db, provider_id, payload)
+
+
+@admin_router.delete("/control/providers/{provider_id}", response_model=TestResultResponse)
+def remove_provider(provider_id: int, db: Session = Depends(get_db)):
+    return agent_control.delete_provider(db, provider_id)
+
+
+@admin_router.post("/control/providers/{provider_id}/test",
+                   response_model=TestResultResponse)
+def test_provider(provider_id: int, db: Session = Depends(get_db)):
+    return agent_control.test_provider(db, provider_id)
+
+
+@admin_router.get("/control/notifications", response_model=NotificationSettingsResponse)
+def get_notifications(db: Session = Depends(get_db)):
+    return agent_control.notification_response(agent_control.get_notification_row(db))
+
+
+@admin_router.put("/control/notifications", response_model=NotificationSettingsResponse)
+def put_notifications(payload: NotificationSettingsInput, db: Session = Depends(get_db)):
+    return agent_control.update_notifications(db, payload)
+
+
+@admin_router.post("/control/notifications/test", response_model=TestResultResponse)
+def test_notifications(db: Session = Depends(get_db)):
+    return agent_control.test_notifications(db)
