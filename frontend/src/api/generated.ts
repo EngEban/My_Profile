@@ -17,7 +17,7 @@ export type AgentLeadRecord = { "id": number; "session_id"?: number | null; "nam
 
 export type AgentMessageRecord = { "id": number; "role": string; "content": string; "channel": string; "created_at"?: string | null; [key: string]: unknown }
 
-export type AgentMessageResponse = { "reply"?: string | null; "language": string; "lead_created": boolean; "mode": string; "visitor_message_id": number; "reply_message_id"?: number | null; "duplicate"?: boolean; [key: string]: unknown }
+export type AgentMessageResponse = { "reply"?: string | null; "language": string; "lead_created": boolean; "mode": string; "visitor_message_id": number; "reply_message_id"?: number | null; "duplicate"?: boolean; "superseded"?: boolean; [key: string]: unknown }
 
 export type AgentPollResponse = { "mode": string; "language": string; "items": Array<AgentMessageRecord>; [key: string]: unknown }
 

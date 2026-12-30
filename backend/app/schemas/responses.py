@@ -269,6 +269,7 @@ class AgentMessageResponse(ContractModel):
     visitor_message_id: int
     reply_message_id: int | None = None
     duplicate: bool = False
+    superseded: bool = False
 
 
 class AgentLeadRecord(ContractModel):

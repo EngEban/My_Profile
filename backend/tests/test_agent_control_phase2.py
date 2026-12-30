@@ -67,7 +67,7 @@ def test_daily_cap_reservation(db):
 def _fake_open_factory(responses):
     calls = []
 
-    def fake_open(request, timeout):
+    def fake_open(request, timeout, pinned_ips=None):
         calls.append(request.full_url)
         outcome = responses.pop(0)
         if isinstance(outcome, Exception):

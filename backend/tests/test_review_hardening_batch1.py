@@ -169,8 +169,13 @@ def test_send_email_starttls_verifies_and_headers_single_line(monkeypatch):
     captured = {}
 
     class FakeSMTP:
-        def __init__(self, host, port, timeout=None):
+        def __init__(self, timeout=None):
+            pass
+
+        def connect(self, host, port):
+            # Pinned IP; TLS hostname is kept on _host for verification.
             captured["host"] = host
+            captured["tls_hostname"] = self._host
 
         def __enter__(self):
             return self

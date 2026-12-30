@@ -147,6 +147,8 @@ export default function AgentChat({ language }: { language: 'ar' | 'en' }) {
       try {
         const data = await poll(token, lastIdRef.current)
         modeRef.current = data.mode
+      // superseded: the visitor message is stored but a concurrent
+      // turn/takeover won; reply is null and polling brings the rest.
         idleRef.current = data.items.length ? 0 : Math.min(idleRef.current + 1, modeRef.current === 'owner' ? 1 : 7)
         if (data.mode === 'closed') {
           remember('')
@@ -246,6 +248,8 @@ export default function AgentChat({ language }: { language: 'ar' | 'en' }) {
         } else throw e
       }
       modeRef.current = data.mode
+      // superseded: the visitor message is stored but a concurrent
+      // turn/takeover won; reply is null and polling brings the rest.
       lastIdRef.current = Math.max(lastIdRef.current, data.visitor_message_id || 0)
       setMessages(m => mergeMessages(
         m.filter(x => x.id || x.content !== content || x.role !== 'visitor'),

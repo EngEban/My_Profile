@@ -372,8 +372,16 @@ class AgentLlmUsage(Base):
 
 class AgentLead(TimestampMixin, Base):
     __tablename__ = "agent_leads"
+    __table_args__ = (
+        # Idempotency per intake, not per session: one session may
+        # produce several leads over time (no unique session_id).
+        Index("uq_agent_leads_session_intake", "session_id", "intake_key",
+              unique=True, sqlite_where=text("intake_key IS NOT NULL"),
+              postgresql_where=text("intake_key IS NOT NULL")),
+    )
     id: Mapped[int] = mapped_column(primary_key=True)
     session_id: Mapped[int | None] = mapped_column(ForeignKey("agent_sessions.id", ondelete="SET NULL"), index=True)
+    intake_key: Mapped[str | None] = mapped_column(String(64))
     name: Mapped[str] = mapped_column(String(160), default="", nullable=False)
     contact: Mapped[str] = mapped_column(String(255), default="", nullable=False)
     request_type: Mapped[str] = mapped_column(String(160), default="", nullable=False)
