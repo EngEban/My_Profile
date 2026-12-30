@@ -34,6 +34,7 @@ jobs:
         run: |
           python -m pip install "pip-audit>=2.7,<3"
           python -m pip_audit -r backend/requirements.lock.txt --strict --ignore-vuln CVE-2026-137940  # Pillow: no fixed release yet; remove this ignore when one ships
+          python -m pip_audit -r backend/requirements-dev.lock.txt --strict
       - name: Lint and type-check backend
         working-directory: backend
         run: |
