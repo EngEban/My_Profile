@@ -91,33 +91,49 @@ def session_messages(db: Session, session_id: int, after_id: int, limit: int,
 
 
 def _set_mode(db: Session, session: AgentSession, mode: str,
-              *, reset_ack: bool) -> None:
+              *, reset_ack: bool | None,
+              allowed_modes: tuple[str, ...]) -> bool:
     """Change mode and bump state_version atomically (CAS loop).
 
-    Conversation turns finalize with a mode+version compare-and-swap,
-    so every admin transition must advance the version in the same
-    update; otherwise a turn that started in agent mode could append
-    a stale agent reply after an owner takeover.
+    The SQL predicate enforces the expected previous mode as well as
+    the version, and ``allowed_modes`` never contains ``closed``:
+    closed is terminal, so a transition that loaded the session while
+    open, loses CAS to a concurrent close, and refreshes must fail
+    instead of reopening the session. Returns False only when closing
+    an already-closed session (idempotent repeat close).
+    ``reset_ack=None`` resets the owner acknowledgement only when the
+    previous mode differs from the target (owner_reply semantics).
     """
     for _ in range(5):
+        current_mode = session.mode
+        if current_mode not in allowed_modes:
+            db.rollback()
+            if mode == "closed" and current_mode == "closed":
+                return False
+            raise HTTPException(status_code=409, detail="Session is closed"
+                                if current_mode == "closed" else
+                                "Session mode changed concurrently; retry.")
         version = session.state_version or 0
         state = dict(session.state or {})
+        do_reset = current_mode != mode if reset_ack is None else reset_ack
         values: dict = {"mode": mode, "state_version": version + 1,
                   "state": {**state, "_v": version + 1}}
-        if reset_ack:
+        if do_reset:
             values["owner_ack_sent"] = False
         result = cast("CursorResult", db.execute(
             update(AgentSession)
             .where(AgentSession.id == session.id,
-                   AgentSession.state_version == version)
+                   AgentSession.state_version == version,
+                   AgentSession.mode == current_mode,
+                   AgentSession.mode.in_(allowed_modes))
             .values(**values)))
         if result.rowcount == 1:
             session.mode = mode
             session.state_version = version + 1
             session.state = values["state"]
-            if reset_ack:
+            if do_reset:
                 session.owner_ack_sent = False
-            return
+            return True
         db.rollback()
         db.refresh(session)
     raise HTTPException(status_code=409,
@@ -129,7 +145,10 @@ def _transition(db: Session, session_id: int, mode: str, role: str,
     session = get_admin_session(db, session_id)
     if session.mode == "closed":
         raise HTTPException(status_code=409, detail="Session is closed")
-    _set_mode(db, session, mode, reset_ack=True)
+    # takeover is explicitly allowed from agent or owner mode (repeat
+    # takeover re-announces); release likewise, but never from closed.
+    _set_mode(db, session, mode, reset_ack=True,
+              allowed_modes=("agent", "owner"))
     msg = add_message(db, session, role,
                       content_ar if session.language == "ar" else content_en)
     db.flush()
@@ -147,7 +166,8 @@ def owner_reply(db: Session, session_id: int, content: str) -> dict:
     session = get_admin_session(db, session_id)
     if session.mode == "closed":
         raise HTTPException(status_code=409, detail="Session is closed")
-    _set_mode(db, session, "owner", reset_ack=session.mode != "owner")
+    _set_mode(db, session, "owner", reset_ack=None,
+              allowed_modes=("agent", "owner"))
     msg = add_message(db, session, "owner", content.strip())
     db.flush()
     result = {"id": session.id, "mode": session.mode, "message_id": msg.id}
@@ -165,8 +185,9 @@ def release(db: Session, session_id: int) -> dict:
 def close(db: Session, session_id: int) -> dict:
     session = get_admin_session(db, session_id)
     message_id = None
-    if session.mode != "closed":
-        _set_mode(db, session, "closed", reset_ack=False)
+    if session.mode != "closed" and _set_mode(
+            db, session, "closed", reset_ack=False,
+            allowed_modes=("agent", "owner")):
         msg = add_message(
             db, session, "owner",
             "أُغلقت هاي المحادثة. شكراً لتواصلك، بتقدر تبدأ محادثة جديدة بأي وقت."

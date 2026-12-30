@@ -384,7 +384,12 @@ def test_second_intake_same_session_creates_second_lead(db):
 
 
 def test_concurrent_duplicate_confirmation_one_lead(tmp_path):
-    """Two DB sessions confirm the same intake; exactly one lead."""
+    """Genuine concurrency: two threads, independent DB sessions,
+    released by a Barrier at the same point, confirm the same intake
+    (bypassing the in-process session lock, as separate workers
+    would). Exactly one lead; both outcomes consistent."""
+    import threading
+
     engine = _file_engine(tmp_path, "race.db")
     maker = sessionmaker(bind=engine)
     setup = maker()
@@ -397,16 +402,42 @@ def test_concurrent_duplicate_confirmation_one_lead(tmp_path):
     session_id = s.id
     setup.close()
 
-    results = []
-    for _ in range(2):
-        worker = maker()
-        results.append(_send(worker, "tok", "yes", []))
-        worker.close()
+    barrier = threading.Barrier(2)
+    results, errors = [], []
+
+    def worker(n):
+        db = maker()
+        try:
+            session = db.query(AgentSession).one()
+            barrier.wait(timeout=10)
+            results.append(agent_conversation._send_message_locked(
+                db,
+                agent_conversation.MessageCommand(
+                    session_token="tok", content="yes",
+                    client_message_id=f"confirm-{n}"),
+                "127.0.0.1", session,
+                notify_new_visitor=lambda d, s_, b: True,
+                notify_owner=lambda d, s_, b: True))
+        except Exception as exc:  # noqa: BLE001 - asserted below
+            errors.append(exc)
+        finally:
+            db.close()
+
+    threads = [threading.Thread(target=worker, args=(n,)) for n in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+    assert not any(thread.is_alive() for thread in threads)
+    assert errors == []
     check = maker()
     assert check.query(AgentLead).count() == 1
     assert check.query(AgentLead).one().intake_key == "abc123"
     assert all(r["lead_created"] for r in results)
     assert check.get(AgentSession, session_id).state["lead_id"] is not None
+    # Both visitor messages durable with real ids.
+    for r in results:
+        assert check.get(AgentMessage, r["visitor_message_id"]) is not None
     check.close()
     engine.dispose()
 
