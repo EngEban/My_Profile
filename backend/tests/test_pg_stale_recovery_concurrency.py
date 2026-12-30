@@ -234,9 +234,9 @@ def test_pg_two_recovery_workers_converge(pg, monkeypatch):
     """
     maker, ids = pg
     session_id, visitor_id = ids
-    engine = maker.get_bind()
 
     baseline = maker()
+    engine = baseline.get_bind()
     outbox_before = baseline.query(NotificationOutbox).count()
     baseline.close()
 
