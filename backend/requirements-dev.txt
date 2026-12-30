@@ -7,6 +7,5 @@
 pytest==9.2.0
 httpx==0.29.0
 ruff==0.17.8
-# Bounded ranges until these are pinned from a verified local install.
-pytest-cov>=5.0,<8
-mypy>=1.11,<3
+pytest-cov==7.1.0
+mypy==2.5.0

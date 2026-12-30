@@ -207,7 +207,7 @@ def _reserve(reserve_provider_call, provider) -> bool:
 
 
 def complete_prepared(prepared: dict, lang: str, *, allow_provider: bool = True,
-                      reserve_provider_call=None) -> str | None:
+                      reserve_provider_call=None, record_tokens=None) -> str | None:
     """Try providers in priority order, else deterministic fallback.
 
     Read-only tools run against the approved-knowledge snapshot captured
@@ -260,6 +260,14 @@ def complete_prepared(prepared: dict, lang: str, *, allow_provider: bool = True,
                         for key, value in message["_usage"].items():
                             if isinstance(value, int):
                                 usage[key] = usage.get(key, 0) + value
+                        total = message["_usage"].get("total_tokens")
+                        if (record_tokens is not None and provider is not None
+                                and provider.id is not None
+                                and isinstance(total, int) and total > 0):
+                            try:
+                                record_tokens(provider.id, total)
+                            except Exception:  # noqa: BLE001 - accounting only
+                                logger.warning("provider token accounting failed")
                     tool_calls = _clean_tool_calls(message.get("tool_calls"))
                     if tool_calls is None:
                         fallback_reason = "provider_error"

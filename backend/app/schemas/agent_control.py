@@ -1,11 +1,39 @@
 """Admin schemas for agent control. Secrets are write-only: request
 models accept them, response models only expose a masked indicator."""
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class AgentSettingsInput(BaseModel):
     enabled: bool = True
     knowledge: dict = Field(default_factory=dict)
+
+    @field_validator("knowledge")
+    @classmethod
+    def _validate_knowledge(cls, value: dict) -> dict:
+        """Reject malformed knowledge at save time, not mid-conversation."""
+        if not isinstance(value, dict):
+            raise ValueError("knowledge must be an object")
+        owner = value.get("owner")
+        if owner is not None and not isinstance(owner, dict):
+            raise ValueError("knowledge.owner must be an object")
+        for key in ("services", "approved_facts", "faq", "examples"):
+            items = value.get(key)
+            if items is None:
+                continue
+            if not isinstance(items, list) or any(
+                    not isinstance(item, dict) for item in items):
+                raise ValueError(f"knowledge.{key} must be a list of objects")
+            for item in items:
+                for field, field_value in item.items():
+                    if field == "keywords":
+                        if not isinstance(field_value, (list, tuple)) or any(
+                                not isinstance(k, str) for k in field_value):
+                            raise ValueError(
+                                f"knowledge.{key}.keywords must be a list of strings")
+                    elif not isinstance(field_value, (str, int, float, bool)):
+                        raise ValueError(
+                            f"knowledge.{key}.{field} must be a scalar value")
+        return value
     extra_instructions_en: str = Field(default="", max_length=4000)
     extra_instructions_ar: str = Field(default="", max_length=4000)
     forbidden_topics: str = Field(default="", max_length=4000)
@@ -90,3 +118,25 @@ class NotificationSettingsResponse(BaseModel):
 class TestResultResponse(BaseModel):
     ok: bool
     detail: str
+
+
+class RevisionItemResponse(BaseModel):
+    id: int
+    section: str
+    snapshot: dict
+    created_at: str | None = None
+    restorable: bool = False
+
+
+class RevisionListResponse(BaseModel):
+    items: list[RevisionItemResponse]
+    total: int
+    page: int
+    page_size: int
+
+
+class RestoreRevisionResponse(BaseModel):
+    ok: bool
+    section: str
+    settings: AgentSettingsResponse | None = None
+    notifications: NotificationSettingsResponse | None = None

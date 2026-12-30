@@ -154,3 +154,23 @@
   `X-Forwarded-For` from a client is ignored.
 - `npm run test:a11y` (static accessibility checks) and
   `E2E_BASE_URL=http://localhost:8080 npm run test:e2e` (route/API smoke).
+
+## Agent control authority and email delivery semantics
+
+- Dashboard settings are authoritative once the owner saves them:
+  disabling SMTP notifications or all LLM providers in the dashboard
+  really disables them; env values are only a pre-dashboard fallback
+  (seeded into the DB on first use, SMTP password included, encrypted).
+- Outbound provider/SMTP hosts must resolve to public addresses
+  (SSRF guard, re-checked at connect time). Internal relays/models
+  need the explicit operator opt-ins `SMTP_ALLOW_INTERNAL_HOST` /
+  `AGENT_ALLOW_INTERNAL_PROVIDER_HOSTS`.
+- SMTP AUTH is never sent without TLS; port 465 uses implicit TLS,
+  other ports use STARTTLS.
+- Email delivery is **at-least-once**: if the process dies after the
+  SMTP server accepts a message but before the outbox row is marked
+  sent, the row is retried and the owner may receive a duplicate.
+  Every outbox email carries a stable `Message-ID`
+  (`<outbox-{id}@portfolio>`) so receivers can dedupe. Pending rows
+  expire and are scrubbed of visitor text after
+  `NOTIFICATION_OUTBOX_PENDING_MAX_DAYS` (default 7).

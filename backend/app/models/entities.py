@@ -318,6 +318,8 @@ class AgentSession(TimestampMixin, Base):
     language: Mapped[str] = mapped_column(String(5), default="ar", nullable=False)
     mode: Mapped[str] = mapped_column(String(20), default="agent", index=True, nullable=False)  # agent|owner|closed
     state: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    # Compare-and-swap version for multi-worker state transitions.
+    state_version: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_owner_notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     owner_last_read_message_id: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
@@ -458,6 +460,9 @@ class NotificationSettings(TimestampMixin, Base):
     smtp_from: Mapped[str] = mapped_column(String(255), default="", nullable=False)
     notify_email_to: Mapped[str] = mapped_column(String(255), default="", nullable=False)
     smtp_use_tls: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    # True once the owner saves from the dashboard: dashboard state then
+    # wins over env fallback (disabled really means disabled).
+    owner_configured: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
 
 class AgentControlRevision(Base):

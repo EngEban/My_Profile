@@ -55,6 +55,7 @@ def _open(request: urllib.request.Request, timeout: float):
 
 
 def load_chain(db: Session) -> list[ProviderConfig]:
+    any_rows = db.query(AgentProvider.id).first() is not None
     rows = (db.query(AgentProvider)
             .filter(AgentProvider.enabled.is_(True))
             .order_by(AgentProvider.priority.asc(), AgentProvider.id.asc()).all())
@@ -72,6 +73,10 @@ def load_chain(db: Session) -> list[ProviderConfig]:
             api_key=api_key, daily_cap=row.daily_cap, priority=row.priority))
     if chain:
         return chain
+    if any_rows:
+        # Dashboard providers exist but are disabled/unusable: the owner
+        # turned them off, so env must not silently take over.
+        return []
     if settings.agent_llm_enabled and settings.agent_llm_api_key and settings.agent_llm_model:
         return [ProviderConfig(
             id=None, name="env", base_url=settings.agent_llm_base_url,
@@ -147,6 +152,18 @@ def _clean_tool_calls(raw) -> list[dict] | None:
     return calls
 
 
+def _assert_provider_host(provider: ProviderConfig) -> None:
+    """Resolve + validate the provider host right before connecting
+    (DNS-rebinding guard; loopback stays allowed for local models)."""
+    from urllib.parse import urlparse
+
+    from app.core.netguard import assert_public_host
+    host = urlparse(provider.base_url).hostname or ""
+    assert_public_host(
+        host, allow_loopback=True,
+        allow_internal=settings.agent_allow_internal_provider_hosts)
+
+
 def chat_completion(provider: ProviderConfig, messages: list[dict],
                     tools: list[dict] | None = None, timeout: float = 10,
                     temperature: float = 0.4, max_tokens: int = 600) -> dict | None:
@@ -156,6 +173,7 @@ def chat_completion(provider: ProviderConfig, messages: list[dict],
     if tools:
         payload["tools"] = tools
         payload["tool_choice"] = "auto"
+    _assert_provider_host(provider)
     request = urllib.request.Request(
         provider.base_url.rstrip("/") + "/chat/completions",
         data=json.dumps(payload).encode("utf-8"),
@@ -198,6 +216,12 @@ def chat_completion(provider: ProviderConfig, messages: list[dict],
 
 def test_connection(provider: ProviderConfig, timeout: float = 8) -> dict:
     """GET /models with the stored key; never echoes the key or body."""
+    from app.core.netguard import BlockedHostError
+    try:
+        _assert_provider_host(provider)
+    except BlockedHostError:
+        return {"ok": False,
+                "detail": "Provider host resolves to a non-public address."}
     request = urllib.request.Request(
         provider.base_url.rstrip("/") + "/models",
         headers={"Authorization": f"Bearer {provider.api_key}"}, method="GET")

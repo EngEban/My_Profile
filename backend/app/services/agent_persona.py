@@ -59,9 +59,11 @@ def load_persona(path: str | None = None) -> dict:
     return {}
 
 
-def _chunk(source: str, title: str, text: str, keywords=()) -> dict:
-    return {"source": source, "title": title, "text": text.strip(),
-            "keywords": [str(k) for k in keywords]}
+def _chunk(source: str, title, text, keywords=()) -> dict:
+    safe_keywords = keywords if isinstance(keywords, (list, tuple)) else ()
+    return {"source": source, "title": str(title or ""),
+            "text": str(text or "").strip(),
+            "keywords": [str(k) for k in safe_keywords]}
 
 
 def persona_chunks(persona: dict, lang: str) -> list[dict]:
@@ -73,7 +75,8 @@ def persona_chunks(persona: dict, lang: str) -> list[dict]:
     if positioning:
         chunks.append(_chunk("persona:owner", title, positioning,
                              ("who", "about", "من", "خبرة", "مهندس", "engineer")))
-    for service in persona.get("services") or []:
+    _items = persona.get("services")
+    for service in _items if isinstance(_items, list) else []:
         if not isinstance(service, dict):
             continue
         text = service.get(f"description_{lang}") or service.get("description_en") or ""
@@ -81,14 +84,16 @@ def persona_chunks(persona: dict, lang: str) -> list[dict]:
         if text:
             chunks.append(_chunk(f"persona:service:{service.get('id','')}", name, text,
                                  service.get("keywords") or ()))
-    for fact in persona.get("approved_facts") or []:
+    _items = persona.get("approved_facts")
+    for fact in _items if isinstance(_items, list) else []:
         if not isinstance(fact, dict):
             continue
         text = fact.get(f"{lang}") or fact.get("en") or ""
         if text and "TODO_OWNER" not in text:
             chunks.append(_chunk(f"persona:fact:{fact.get('id','')}", "Approved fact", text,
                                  fact.get("keywords") or ()))
-    for faq in persona.get("faq") or []:
+    _items = persona.get("faq")
+    for faq in _items if isinstance(_items, list) else []:
         if not isinstance(faq, dict):
             continue
         question = faq.get(f"question_{lang}") or faq.get("question_en") or ""

@@ -1,0 +1,18 @@
+# Dev/test dependency lock (exact pins, audited in CI alongside
+# requirements.lock.txt). Regenerate from a verified install:
+#   pip install -r requirements-dev.txt -c requirements.lock.txt
+#   pip freeze | grep -iE 'pytest|mypy|ruff|httpx|coverage|pluggy|iniconfig|packaging|pygments|tomli|typing|pathspec|platformdirs|librt|ast-serialize'
+coverage==7.18.1
+httpx==0.29.0
+iniconfig==2.3.1
+librt==0.17.0
+mypy==2.5.0
+mypy_extensions==1.2.0
+packaging==26.4
+pathspec==1.1.1
+pluggy==1.7.0
+Pygments==2.21.1
+pytest==9.2.0
+pytest-cov==7.1.0
+ruff==0.17.8
+typing_extensions==4.16.0
