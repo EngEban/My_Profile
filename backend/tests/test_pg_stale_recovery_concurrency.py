@@ -14,14 +14,15 @@ silent skip.
 """
 import os
 import threading
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import create_engine, text, update
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.orm import Session, sessionmaker
 
-from app.models import AgentLead, AgentMessage, AgentSession
+from app.models import AgentLead, AgentMessage, AgentSession, NotificationOutbox
 from app.services import agent_admin, agent_conversation
 from app.services.agent_common import hash_value
 
@@ -220,37 +221,124 @@ def test_pg_recovery_wins_transition_waits(pg, monkeypatch):
     check.close()
 
 
-def test_pg_two_recovery_workers_converge(pg):
+def test_pg_two_recovery_workers_converge(pg, monkeypatch):
+    """Deterministic lock-contention proof, not a Barrier race.
+
+    Worker A is paused inside _terminalize_processing after it has
+    acquired the session-row FOR UPDATE lock (intercepted at
+    add_message, before commit). Worker B then recovers the same
+    message on its own connection, and a third monitoring connection
+    must observe PostgreSQL itself reporting B blocked by A
+    (pg_blocking_pids) before A is released. A Barrier alone could
+    pass if A finished before B ever reached the lock.
+    """
     maker, ids = pg
     session_id, visitor_id = ids
-    barrier = threading.Barrier(2)
+    engine = maker.get_bind()
+
+    baseline = maker()
+    outbox_before = baseline.query(NotificationOutbox).count()
+    baseline.close()
+
+    a_locked = threading.Event()
+    release_a = threading.Event()
+    b_started = threading.Event()
+    pids = {}
     outcomes = {}
+    original_add = agent_conversation.add_message
 
-    def worker(key):
-        barrier.wait(timeout=10)
-        _recover(maker, visitor_id, outcomes, key=key)
+    def gated_add(db, session, role, content, **kwargs):
+        if threading.current_thread().name == "recovery-a":
+            # Session-row FOR UPDATE lock already held, tx uncommitted.
+            pids["a"] = db.execute(
+                text("SELECT pg_backend_pid()")).scalar_one()
+            a_locked.set()
+            if not release_a.wait(timeout=15):
+                raise AssertionError("worker A was never released")
+        return original_add(db, session, role, content, **kwargs)
 
-    threads = [threading.Thread(target=worker, args=(k,))
-               for k in ("a", "b")]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join(timeout=15)
-    assert all(not t.is_alive() for t in threads)
-    results = [outcomes["a"], outcomes["b"]]
+    monkeypatch.setattr(agent_conversation, "add_message", gated_add)
+
+    def worker_b():
+        # Pin B to one physical connection so its backend PID is the
+        # connection that later blocks on A's row lock (a pooled
+        # session could switch connections across rollback()).
+        conn = engine.connect()
+        db = Session(bind=conn)
+        try:
+            pids["b"] = db.execute(
+                text("SELECT pg_backend_pid()")).scalar_one()
+            b_started.set()
+            outcomes["b"] = agent_conversation._terminalize_processing(
+                db, visitor_id, "Published fallback answer.", "en")
+        except Exception as exc:  # noqa: BLE001 - asserted in main thread
+            outcomes["b"] = exc
+        finally:
+            db.close()
+            conn.close()
+
+    worker_a = threading.Thread(
+        target=_recover, args=(maker, visitor_id, outcomes),
+        kwargs={"key": "a"}, name="recovery-a")
+    thread_b = threading.Thread(target=worker_b, name="recovery-b")
+    monitor = engine.connect().execution_options(
+        isolation_level="AUTOCOMMIT")
+    try:
+        worker_a.start()
+        assert a_locked.wait(timeout=10), "worker A never took the row lock"
+        thread_b.start()
+        assert b_started.wait(timeout=10), "worker B never started"
+        assert pids["a"] != pids["b"]
+
+        # Key assertion: PostgreSQL reports B waiting on a lock held
+        # by A. Bounded polling; thread liveness alone proves nothing.
+        deadline = time.monotonic() + 10
+        observed = None
+        while time.monotonic() < deadline:
+            row = monitor.execute(text(
+                "SELECT wait_event_type, wait_event, "
+                "pg_blocking_pids(pid) AS blockers "
+                "FROM pg_stat_activity WHERE pid = :pid"),
+                {"pid": pids["b"]}).one_or_none()
+            if row is not None and pids["a"] in (row.blockers or []):
+                observed = row
+                break
+            time.sleep(0.05)
+        assert observed is not None, (
+            f"PostgreSQL never reported worker B (pid {pids.get('b')}) "
+            f"blocked by worker A (pid {pids.get('a')}); "
+            f"outcomes so far: {outcomes!r}")
+        assert observed.wait_event_type == "Lock", observed
+        assert thread_b.is_alive() and "b" not in outcomes
+    finally:
+        release_a.set()
+        worker_a.join(timeout=15)
+        if thread_b.ident is not None:
+            thread_b.join(timeout=15)
+        monitor.close()
+
+    assert not worker_a.is_alive() and not thread_b.is_alive()
+    results = [outcomes.get("a"), outcomes.get("b")]
     assert all(not isinstance(r, Exception) for r in results), results
     assert {r["reply"] for r in results} == {"Published fallback answer."}
     assert len({r["reply_message_id"] for r in results}) == 1
     assert sum(1 for r in results if r.get("duplicate")) == 1
+    assert outcomes["a"].get("duplicate") is not True  # A completed it
+    assert outcomes["b"].get("duplicate") is True      # B got A's result
 
     check = maker()
-    assert check.query(AgentMessage).filter(
-        AgentMessage.session_id == session_id,
-        AgentMessage.role == "agent").count() == 1
-    payload = check.get(AgentMessage, visitor_id).response_payload
-    assert payload.get("status") != "processing"
-    assert check.query(AgentLead).filter(
-        AgentLead.session_id == session_id).count() == 0
-    row = check.get(AgentSession, session_id)
-    assert (row.mode, row.state_version) == ("agent", 5)
-    check.close()
+    try:
+        assert check.query(AgentMessage).filter(
+            AgentMessage.session_id == session_id,
+            AgentMessage.role == "agent").count() == 1
+        payload = check.get(AgentMessage, visitor_id).response_payload
+        assert payload.get("status") != "processing"
+        assert payload["reply"] == "Published fallback answer."
+        assert payload["reply_message_id"] == results[0]["reply_message_id"]
+        assert check.query(AgentLead).filter(
+            AgentLead.session_id == session_id).count() == 0
+        assert check.query(NotificationOutbox).count() == outbox_before
+        row = check.get(AgentSession, session_id)
+        assert (row.mode, row.state_version) == ("agent", 5)
+    finally:
+        check.close()
