@@ -140,6 +140,12 @@ def _send_email(recipient: str, subject: str, body: str,
     context = ssl.create_default_context()
     last_error: Exception | None = None
     for pinned_ip in pinned_ips:
+        # Address failover is connection-stage only: once send_message
+        # starts, the server may accept DATA before a failure surfaces,
+        # so an ambiguous error propagates to the outbox (documented
+        # at-least-once with a stable Message-ID) instead of resending
+        # the same message through another IP in this call.
+        send_started = False
         try:
             smtp: smtplib.SMTP = (
                 smtplib.SMTP_SSL(timeout=10, context=context)
@@ -154,9 +160,12 @@ def _send_email(recipient: str, subject: str, body: str,
                     conn.starttls(context=context)
                 if config["username"] and config["password"]:
                     conn.login(config["username"], config["password"])
+                send_started = True
                 conn.send_message(msg)
             return
         except (OSError, smtplib.SMTPException) as exc:
+            if send_started:
+                raise
             last_error = exc
     raise last_error or RuntimeError("SMTP connection failed")
 

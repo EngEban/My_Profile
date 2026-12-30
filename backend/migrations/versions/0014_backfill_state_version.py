@@ -10,6 +10,13 @@ Missing/null/malformed/non-numeric values fall back to 0, which
 matches a fresh session and keeps the row usable. The legacy "_v"
 key is preserved; the application keeps both in sync on every write.
 
+Downgrade is deliberately a no-op: this revision is a data-only
+backfill and migration 0013 owns the column. The application paired
+with 0013 already CASes on state_version, so resetting the backfilled
+values to 0 while state["_v"] keeps the real version would recreate
+exactly the mismatch this revision repairs. Downgrading further,
+0013 -> 0012, removes the column as before.
+
 Revision ID: 0014_backfill_state_version
 Revises: 0013_external_review_fixes
 """
@@ -62,9 +69,7 @@ def upgrade():
 
 
 def downgrade():
-    # Data-only backfill: the column itself belongs to 0013. Resetting
-    # to the 0013 default restores the pre-0014 contents.
-    bind = op.get_bind()
-    sessions = sa.table(
-        "agent_sessions", sa.column("state_version", sa.Integer))
-    bind.execute(sessions.update().values(state_version=0))
+    # No-op by design (see module docstring): preserve the backfilled
+    # state_version values so a database at 0013 stays consistent
+    # with state["_v"]. Column removal belongs to 0013's downgrade.
+    pass

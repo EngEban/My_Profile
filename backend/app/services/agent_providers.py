@@ -52,38 +52,80 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
 
 
 class _PinnedHTTPConnection(http.client.HTTPConnection):
-    """Connect to a pre-validated IP; Host header stays the hostname."""
+    """Connect to a pre-validated IP; Host header stays the hostname.
 
-    def __init__(self, host, *, pinned_ip: str, **kwargs):
+    Address failover happens here, during socket establishment only:
+    another validated IP is tried solely when connecting (or the TLS
+    handshake, in the subclass) fails before any HTTP request bytes
+    are sent. Once connect() returns, request transmission begins and
+    failures propagate — the POST is never replayed on another IP,
+    since the provider may already have received and billed it.
+    """
+
+    def __init__(self, host, *, pinned_ips: list[str], **kwargs):
         super().__init__(host, **kwargs)
-        self._pinned_ip = pinned_ip
+        self._pinned_ips = pinned_ips
+
+    def _connect_socket(self):
+        last_error: Exception | None = None
+        for ip in self._pinned_ips:
+            sock = None
+            try:
+                sock = socket.create_connection(
+                    (ip, self.port), self.timeout, self.source_address)
+                if self._tunnel_host:
+                    self.sock = sock
+                    self._tunnel()
+                    sock = self.sock
+                return sock
+            except OSError as exc:
+                last_error = exc
+                if sock is not None:
+                    sock.close()
+                self.sock = None
+        raise last_error or OSError("no validated address")
 
     def connect(self):
-        self.sock = socket.create_connection(
-            (self._pinned_ip, self.port), self.timeout, self.source_address)
-        if self._tunnel_host:
-            self._tunnel()
+        self.sock = self._connect_socket()
 
 
 class _PinnedHTTPSConnection(http.client.HTTPSConnection):
-    """Pinned-IP connect with TLS SNI/cert check against the hostname."""
+    """Pinned-IP connect with TLS SNI/cert check against the hostname.
 
-    def __init__(self, host, *, pinned_ip: str, **kwargs):
+    Failover covers socket connect and the TLS handshake (both before
+    HTTP bytes); a handshake failure closes the raw socket before the
+    next validated address is tried.
+    """
+
+    def __init__(self, host, *, pinned_ips: list[str], **kwargs):
         super().__init__(host, **kwargs)
-        self._pinned_ip = pinned_ip
+        self._pinned_ips = pinned_ips
 
     def connect(self):
-        sock = socket.create_connection(
-            (self._pinned_ip, self.port), self.timeout, self.source_address)
-        if self._tunnel_host:
-            self.sock = sock
-            self._tunnel()
-            sock = self.sock
-        self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+        last_error: Exception | None = None
+        for ip in self._pinned_ips:
+            sock = None
+            try:
+                sock = socket.create_connection(
+                    (ip, self.port), self.timeout, self.source_address)
+                if self._tunnel_host:
+                    self.sock = sock
+                    self._tunnel()
+                    sock = self.sock
+                self.sock = self._context.wrap_socket(
+                    sock, server_hostname=self.host)
+                return
+            except OSError as exc:
+                last_error = exc
+                if sock is not None:
+                    sock.close()
+                self.sock = None
+        raise last_error or OSError("no validated address")
 
 
 class _PinnedHandlerMixin:
-    """Try each validated IP in order; never re-resolve the hostname."""
+    """Single pinned connection for all validated IPs; the hostname
+    is never re-resolved and the request is sent exactly once."""
 
     _connection_class: type = _PinnedHTTPConnection
 
@@ -92,16 +134,10 @@ class _PinnedHandlerMixin:
         self._pinned_ips = pinned_ips
 
     def do_open(self, http_class, req, **http_conn_args):
-        last_error: Exception | None = None
-        for ip in self._pinned_ips:
-            try:
-                return super().do_open(
-                    lambda host, _ip=ip, **kw: self._connection_class(
-                        host, pinned_ip=_ip, **kw),
-                    req, **http_conn_args)
-            except (OSError, http.client.HTTPException) as exc:
-                last_error = exc
-        raise urllib.error.URLError(last_error or "no validated address")
+        return super().do_open(
+            lambda host, **kw: self._connection_class(
+                host, pinned_ips=self._pinned_ips, **kw),
+            req, **http_conn_args)
 
 
 class _PinnedHTTPHandler(_PinnedHandlerMixin, urllib.request.HTTPHandler):

@@ -13,7 +13,8 @@ from datetime import UTC, datetime, timedelta
 from typing import cast
 
 from fastapi import HTTPException
-from sqlalchemy import CursorResult, update
+from sqlalchemy import CursorResult, String, update
+from sqlalchemy import cast as sa_cast
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -590,6 +591,57 @@ def _finalize(db, session, visitor_msg, reply, lang, state,
     return result_payload
 
 
+
+def _terminalize_processing(db, visitor_message_id, reply, lang,
+                            lead_created=False):
+    """Persist a terminal outcome for a committed processing message.
+
+    Used when the session has moved on (newer turn, takeover, close)
+    so the old turn can no longer finalize against its snapshot:
+    newer session state/version/mode are left untouched, a stale
+    agent reply is dropped outside agent mode, and the conditional
+    update on the still-processing payload makes concurrent recovery
+    attempts converge on one stable result (loser rolls back its
+    reply message and returns the winner's payload).
+    """
+    db.rollback()
+    visitor_msg = db.get(AgentMessage, visitor_message_id)
+    if visitor_msg is None:
+        raise HTTPException(status_code=409,
+                            detail="Message is still being processed; retry shortly.")
+    payload = visitor_msg.response_payload or {}
+    if payload.get("status") != "processing":
+        return {**payload, "duplicate": True}
+    session = db.get(AgentSession, visitor_msg.session_id)
+    mode = session.mode if session else "closed"
+    superseded = mode != "agent"
+    if superseded:
+        reply = None
+    reply_msg = add_message(db, session, "agent", reply) if reply else None
+    db.flush()
+    result_payload = {"reply": reply, "language": lang,
+                      "lead_created": bool(lead_created) and not superseded,
+                      "mode": mode,
+                      "visitor_message_id": visitor_msg.id,
+                      "reply_message_id": reply_msg.id if reply_msg else None,
+                      "superseded": superseded}
+    claimed = cast("CursorResult", db.execute(
+        update(AgentMessage)
+        .where(AgentMessage.id == visitor_msg.id,
+               sa_cast(AgentMessage.response_payload, String)
+               .like('%"status": "processing"%'))
+        .values(response_payload=result_payload)))
+    if claimed.rowcount != 1:
+        db.rollback()
+        fresh = db.get(AgentMessage, visitor_message_id)
+        fresh_payload = (fresh.response_payload or {}) if fresh else {}
+        if fresh_payload.get("status") != "processing":
+            return {**fresh_payload, "duplicate": True}
+        raise HTTPException(status_code=409,
+                            detail="Message is still being processed; retry shortly.")
+    db.commit()
+    return result_payload
+
 def _apply_tool_effects(db, session, outcome, lang, notify_owner) -> None:
     """Apply bounded provider-tool effects in code.
 
@@ -721,7 +773,7 @@ def send_message(db: Session, command: MessageCommand, ip: str, *,
         raise HTTPException(status_code=503, detail="Agent is disabled")
     if not (command.content or "").strip():
         raise HTTPException(status_code=422, detail="Message must not be empty")
-    session = get_session(db, command.session_token)
+    session = get_session(db, command.session_token, allow_closed=True)
     with _session_lock(session.id):
         db.refresh(session)
         return _send_message_locked(db, command, ip, session,
@@ -737,17 +789,31 @@ def _send_message_locked(db: Session, command: MessageCommand, ip: str,
         visitor_msg = db.get(AgentMessage, duplicate["_stale_visitor_message_id"])
         payload = dict(visitor_msg.response_payload or {}) if visitor_msg else {}
         lang = payload.get("language") or session.language
-        prepared = {"fallback": payload.get("fallback")}
-        reply = _fallback_answer(prepared, payload.get("suffix") or "", lang)
-        stale_state = payload.get("state") or dict(session.state or {})
-        result = _finalize(db, session, visitor_msg, reply, lang,
-                           stale_state,
-                           client_message_id=command.client_message_id,
-                           drop_reply_if_not_agent=True,
-                           expected_version=_state_version(stale_state),
-                           expected_mode="agent")
-        result.pop("_visitor_persisted", None)
-        return result
+        db.refresh(session)
+        stale_state = payload.get("state")
+        unchanged = (session.mode == "agent" and isinstance(stale_state, dict)
+                     and _state_version(stale_state) == (session.state_version or 0))
+        if unchanged:
+            # Session never moved: complete the original turn exactly
+            # as prepared (deterministic fallback, no LLM re-run).
+            reply = _fallback_answer({"fallback": payload.get("fallback")},
+                                     payload.get("suffix") or "", lang)
+            result = _finalize(db, session, visitor_msg, reply, lang,
+                               stale_state,
+                               client_message_id=command.client_message_id,
+                               drop_reply_if_not_agent=True,
+                               expected_version=_state_version(stale_state),
+                               expected_mode="agent")
+            result.pop("_visitor_persisted", None)
+            if not result.get("superseded"):
+                return result
+        # Session advanced / owner / closed: never overwrite newer
+        # state with the old snapshot and never bump its version just
+        # to finish this response. Deterministic fallback without the
+        # possibly-stale suffix; dropped entirely outside agent mode.
+        reply = _fallback_answer({"fallback": payload.get("fallback")}, "", lang)
+        return _terminalize_processing(
+            db, duplicate["_stale_visitor_message_id"], reply, lang)
     if duplicate is not None:
         return duplicate
     # CAS-loser retry: if another worker (or an owner takeover)
@@ -818,6 +884,13 @@ def _send_message_locked(db: Session, command: MessageCommand, ip: str,
         persisted = result.pop("_visitor_persisted", True)
         if result.get("superseded") and not persisted:
             continue
+        if result.get("superseded") and persisted and command.client_message_id:
+            # Committed provider-path message whose session moved on:
+            # persist its terminal outcome now instead of leaving it
+            # in "processing" for a stale retry to trip over forever.
+            return _terminalize_processing(
+                db, result["visitor_message_id"], outcome.reply, lang,
+                lead_created=outcome.lead_created)
         return result
     raise HTTPException(
         status_code=409,
