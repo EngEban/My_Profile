@@ -8,13 +8,13 @@ intake in the same session creates a new lead. Legacy leads keep a
 NULL key and are unaffected.
 
 Revision ID: 0015_lead_intake_key
-Revises: 0014_backfill_session_state_version
+Revises: 0014_backfill_state_version
 """
 from alembic import op
 import sqlalchemy as sa
 
 revision = "0015_lead_intake_key"
-down_revision = "0014_backfill_session_state_version"
+down_revision = "0014_backfill_state_version"
 branch_labels = None
 depends_on = None
 

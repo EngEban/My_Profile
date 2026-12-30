@@ -105,6 +105,30 @@ def test_migration_fresh_database_head(tmp_path):
     _alembic(db_path, "upgrade", "head")
 
 
+def test_revision_ids_fit_alembic_version_column():
+    """PostgreSQL enforces alembic_version.version_num VARCHAR(32);
+    SQLite does not, so an over-long revision id passes locally and
+    breaks _update_version on Postgres (0014 was 35 chars)."""
+    import re
+
+    versions = BACKEND / "migrations" / "versions"
+    revisions = {}
+    for path in sorted(versions.glob("[0-9]*.py")):
+        text = path.read_text()
+        revision = re.search(r'^revision = "([^"]+)"', text, re.M).group(1)
+        down = re.search(r'^down_revision = (?:"([^"]+)"|None)', text, re.M)
+        assert len(revision) <= 32, f"{path.name}: {revision!r} exceeds 32"
+        assert revision not in revisions, f"duplicate revision {revision}"
+        revisions[revision] = down.group(1)
+    # Single linear chain: every down_revision exists, exactly one root
+    # and one head.
+    for revision, down in revisions.items():
+        assert down is None or down in revisions, f"{revision} -> {down}"
+    assert sum(1 for down in revisions.values() if down is None) == 1
+    referenced = {down for down in revisions.values() if down}
+    assert len(set(revisions) - referenced) == 1
+
+
 # --- Phase 2: SSRF guard fails closed and connections are pinned ---
 
 from app.core import netguard  # noqa: E402
