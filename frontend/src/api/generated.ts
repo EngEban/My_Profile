@@ -27,6 +27,10 @@ export type AgentSessionSummary = { "id": number; "language": string; "mode": st
 
 export type AgentSessionsResponse = { "items": Array<AgentSessionSummary>; "total"?: number; "total_unread"?: number; "page"?: number; "page_size"?: number; [key: string]: unknown }
 
+export type AgentSettingsInput = { "enabled"?: boolean; "knowledge"?: Record<string, unknown>; "extra_instructions_en"?: string; "extra_instructions_ar"?: string; "forbidden_topics"?: string; "max_messages_per_session"?: number; "retention_days"?: number; "retrieval_limit"?: number; "message_ip_limit"?: number; "message_ip_window_seconds"?: number; "message_session_limit"?: number; "message_session_window_seconds"?: number; "new_visitor_email_limit"?: number; "new_visitor_email_window_seconds"?: number; "llm_temperature"?: number; "llm_max_tokens"?: number; "llm_timeout_seconds"?: number; "llm_max_tool_rounds"?: number }
+
+export type AgentSettingsResponse = { "enabled"?: boolean; "knowledge"?: Record<string, unknown>; "extra_instructions_en"?: string; "extra_instructions_ar"?: string; "forbidden_topics"?: string; "max_messages_per_session"?: number; "retention_days"?: number; "retrieval_limit"?: number; "message_ip_limit"?: number; "message_ip_window_seconds"?: number; "message_session_limit"?: number; "message_session_window_seconds"?: number; "new_visitor_email_limit"?: number; "new_visitor_email_window_seconds"?: number; "llm_temperature"?: number; "llm_max_tokens"?: number; "llm_timeout_seconds"?: number; "llm_max_tool_rounds"?: number; "secrets_configured"?: boolean; "updated_at"?: string | null }
+
 export type AgentTranscriptResponse = { "session": AgentTranscriptSession; "items": Array<AgentMessageRecord>; "total": number; "has_more": boolean; "next_after_id": number; [key: string]: unknown }
 
 export type AgentTranscriptSession = { "id": number; "language": string; "mode": string; [key: string]: unknown }
@@ -89,6 +93,10 @@ export type MfaSetupResponse = { "message": string; "secret": string; "provision
 
 export type NavigationResponse = { "items": Array<ContentRecordResponse>; "total": number; [key: string]: unknown }
 
+export type NotificationSettingsInput = { "enabled"?: boolean; "smtp_host"?: string; "smtp_port"?: number; "smtp_username"?: string; "smtp_password"?: string | null; "smtp_from"?: string; "notify_email_to"?: string; "smtp_use_tls"?: boolean }
+
+export type NotificationSettingsResponse = { "enabled": boolean; "smtp_host": string; "smtp_port": number; "smtp_username": string; "smtp_password_masked"?: string; "has_smtp_password"?: boolean; "smtp_from": string; "notify_email_to": string; "smtp_use_tls": boolean; "secrets_configured"?: boolean; "env_fallback_active"?: boolean }
+
 export type OwnerReplyInput = { "content": string }
 
 export type PasswordChangeInput = { "current_password": string; "new_password": string }
@@ -102,6 +110,12 @@ export type ProfileInput = { "display_name"?: string; "display_name_ar"?: string
 export type ProfileResponse = { "id"?: number | null; "slug"?: string | null; "title"?: string | null; "title_ar"?: string | null; "name"?: string | null; "name_ar"?: string | null; "role"?: string | null; "role_ar"?: string | null; "status"?: string | null; "category"?: string | null; "excerpt"?: string | null; "excerpt_ar"?: string | null; "description"?: string | null; "description_ar"?: string | null; "abstract"?: string | null; "abstract_ar"?: string | null; "cover_media"?: string | null; "cover_media_alt"?: string | null; "cover_media_srcset"?: string | null; "cover_media_width"?: number | null; "cover_media_height"?: number | null; "gallery_media"?: Array<GalleryMedia>; "technologies"?: Array<string>; "tags"?: Array<string>; "created_at"?: string | null; "updated_at"?: string | null; "deleted_at"?: string | null; "display_name"?: string | null; "display_name_ar"?: string | null; "professional_title"?: string | null; "professional_title_ar"?: string | null; "headline"?: string | null; "headline_ar"?: string | null; "bio"?: string | null; "bio_ar"?: string | null; "about"?: string | null; "about_ar"?: string | null; "professional_summary"?: string | null; "professional_summary_ar"?: string | null; "location"?: string | null; "location_ar"?: string | null; "email"?: string | null; "phone"?: string | null; "avatar"?: string | null; "avatar_srcset"?: string | null; "cv"?: string | null; "avatar_media_id"?: number | null; "cv_media_id"?: number | null; "interests"?: Array<string>; "interests_ar"?: Array<string>; "career_goals"?: Array<string>; "career_goals_ar"?: Array<string>; "social_links"?: Array<Record<string, unknown>>; "homepage_sections"?: Record<string, boolean>; [key: string]: unknown }
 
 export type ProjectInput = { "slug"?: string | null; "title": string; "title_ar"?: string; "excerpt"?: string; "excerpt_ar"?: string; "description"?: string; "description_ar"?: string; "problem"?: string; "problem_ar"?: string; "solution"?: string; "solution_ar"?: string; "contribution"?: string; "contribution_ar"?: string; "architecture"?: string; "architecture_ar"?: string; "engineering_decisions"?: string; "engineering_decisions_ar"?: string; "challenges"?: string; "challenges_ar"?: string; "results"?: string; "results_ar"?: string; "documentation_url"?: string; "features"?: Array<string>; "technologies"?: Array<string>; "tags"?: Array<string>; "category"?: string; "github_url"?: string; "live_url"?: string; "project_status"?: string; "start_date"?: string; "completion_date"?: string; "status"?: string; "is_featured"?: boolean; "sort_order"?: number; "cover_media_id"?: number | null; "media_ids"?: Array<number>; "seo_title"?: string; "seo_description"?: string }
+
+export type ProviderInput = { "name": string; "preset"?: string; "base_url": string; "model": string; "api_key"?: string | null; "priority"?: number; "enabled"?: boolean; "daily_cap"?: number }
+
+export type ProviderListResponse = { "items": Array<ProviderResponse>; "presets": Array<Record<string, unknown>> }
+
+export type ProviderResponse = { "id": number; "name": string; "preset": string; "base_url": string; "model": string; "api_key_masked"?: string; "has_api_key"?: boolean; "priority": number; "enabled": boolean; "daily_cap": number; "calls_today"?: number; "tokens_today"?: number }
 
 export type PublicPageResponse = { "items": Array<ContentRecordResponse>; "total": number; "page": number; "page_size": number; "categories"?: Array<string>; [key: string]: unknown }
 
@@ -124,5 +138,7 @@ export type SettingsInput = { "general"?: GeneralSettings | null; "seo"?: SeoSet
 export type SettingsResponse = { "general"?: GeneralSettingsResponse | null; "seo"?: SeoSettingsResponse | null; [key: string]: unknown }
 
 export type SkillInput = { "name": string; "name_ar"?: string; "category"?: string; "icon"?: string; "description"?: string; "description_ar"?: string; "proficiency"?: number | null; "sort_order"?: number; "is_visible"?: boolean }
+
+export type TestResultResponse = { "ok": boolean; "detail": string }
 
 export type ValidationError = { "loc": Array<string | number>; "msg": string; "type": string; "input"?: unknown; "ctx"?: Record<string, unknown> }

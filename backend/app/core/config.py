@@ -77,11 +77,15 @@ class Settings(BaseSettings):
     agent_llm_timeout_seconds: int = 10
     agent_llm_daily_call_cap: int = 200
     agent_llm_max_tool_rounds: int = 3
+    # Dedicated secret encrypting dashboard-stored provider/SMTP keys
+    # (Fernet). Required only when storing secrets from the dashboard;
+    # rotating it makes stored secrets undecryptable (re-enter them).
+    agent_secrets_key: str | None = None
 
     @field_validator(
         "admin_email", "admin_password", "smtp_host", "smtp_username",
         "smtp_password", "smtp_from", "notify_email_to", "agent_llm_api_key",
-        "agent_llm_model", mode="before",
+        "agent_llm_model", "agent_secrets_key", mode="before",
     )
     @classmethod
     def empty_optional_values_are_none(cls, value):

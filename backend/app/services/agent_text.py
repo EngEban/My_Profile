@@ -41,11 +41,21 @@ _FORBIDDEN_CACHE: dict[str, tuple[str, ...]] = {}
 
 def _normalized_topics() -> tuple[str, ...]:
     raw = settings.agent_forbidden_topics
+    try:
+        from app.services.agent_control import snapshot
+        snap = snapshot()
+    except Exception:  # noqa: BLE001 - guardrail must never crash a turn
+        snap = None
+    if snap is not None:
+        # Union: env topics are an operator floor, dashboard topics add
+        # to it. Clearing the dashboard field never unblocks an env topic.
+        raw = raw + "," + (snap.get("forbidden_topics") or "")
     cached = _FORBIDDEN_CACHE.get(raw)
     if cached is None:
         cached = tuple(
             normalized for normalized in
-            (normalize_text(topic) for topic in settings.agent_forbidden_topic_list)
+            (normalize_text(topic) for topic in
+             [t.strip().casefold() for t in raw.replace("\n", ",").split(",") if t.strip()])
             if normalized)
         _FORBIDDEN_CACHE.clear()
         _FORBIDDEN_CACHE[raw] = cached

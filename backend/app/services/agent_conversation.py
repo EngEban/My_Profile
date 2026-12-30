@@ -66,8 +66,19 @@ class _Turn:
     notify_owner: Notify
 
 
+def _control(db: Session) -> dict:
+    from app.services.agent_control import refresh_snapshot
+    return refresh_snapshot(db)
+
+
+def _llm_available(db: Session) -> bool:
+    from app.services.agent_providers import load_chain
+    return bool(load_chain(db))
+
+
 def start_session(db: Session, language: str, ip: str) -> dict:
-    if not settings.agent_enabled:
+    snap = _control(db)
+    if not snap["enabled"]:
         raise HTTPException(status_code=503, detail="Agent is disabled")
     ip_hash = hash_value(ip)
     if try_acquire_rate_limit(db, [("agent_session", ip_hash, 20, 3600)]) is None:
@@ -83,7 +94,7 @@ def start_session(db: Session, language: str, ip: str) -> dict:
     greeting_id = greeting_msg.id
     db.commit()
     return {"session_token": token, "language": lang, "greeting": greeting,
-            "llm_enabled": settings.agent_llm_enabled,
+            "llm_enabled": _llm_available(db),
             "greeting_message_id": greeting_id,
             "suggestions": (["شو خدماتك؟", "اعرض مشاريع الذكاء الاصطناعي", "بدي أطلب مشروع"]
                             if lang == "ar" else
@@ -91,7 +102,7 @@ def start_session(db: Session, language: str, ip: str) -> dict:
 
 
 def poll_messages(db: Session, token: str, after_id: int, limit: int) -> dict:
-    if not settings.agent_enabled:
+    if not _control(db)["enabled"]:
         raise HTTPException(status_code=503, detail="Agent is disabled")
     if not token:
         raise HTTPException(status_code=401, detail="Missing agent session header")
@@ -103,8 +114,16 @@ def poll_messages(db: Session, token: str, after_id: int, limit: int) -> dict:
             "items": [message_dict(r) for r in rows]}
 
 
-def _reserve_llm_call(db: Session) -> bool:
-    """Atomically reserve one provider call against today's cap."""
+def _reserve_llm_call(db: Session, provider_id: int | None = None,
+                      daily_cap: int | None = None) -> bool:
+    """Atomically reserve one provider call against today's cap.
+
+    Dashboard providers reserve against their own per-provider cap;
+    the env fallback provider keeps the global env cap.
+    """
+    if provider_id is not None:
+        from app.services.agent_providers import reserve_provider_call
+        return reserve_provider_call(db, provider_id, daily_cap or 200)
     if not (settings.agent_llm_enabled and settings.agent_llm_api_key
             and settings.agent_llm_model):
         return False
@@ -159,16 +178,17 @@ def _duplicate_result(db: Session, session_id: int, client_message_id: str | Non
 def _enforce_limits(db: Session, session: AgentSession, ip: str) -> int:
     count = db.query(AgentMessage).filter(AgentMessage.session_id == session.id,
                                           AgentMessage.role == "visitor").count()
-    if count >= settings.agent_max_messages_per_session:
+    snap = _control(db)
+    if count >= snap["max_messages_per_session"]:
         raise HTTPException(status_code=429, detail="Session message limit reached. Please use the contact form.")
     ip_key = hash_value(ip)
     session_key = hash_value(f"agent-session:{session.id}")
     if try_acquire_rate_limit(
-            db, [("agent_message_ip", ip_key, settings.agent_message_ip_limit,
-                  settings.agent_message_ip_window_seconds),
+            db, [("agent_message_ip", ip_key, snap["message_ip_limit"],
+                  snap["message_ip_window_seconds"]),
                  ("agent_message_session", session_key,
-                  settings.agent_message_session_limit,
-                  settings.agent_message_session_window_seconds)],
+                  snap["message_session_limit"],
+                  snap["message_session_window_seconds"])],
             commit=False) is None:
         raise HTTPException(status_code=429, detail="Too many messages. Please try again later.")
     return count
@@ -570,7 +590,7 @@ def _complete_prepared(db, session, visitor_msg, outcome, lang, notify_owner=enq
     try:
         answer = agent_brain.complete_prepared(
             outcome.prepared, lang,
-            reserve_provider_call=lambda: _reserve_llm_call(db))
+            reserve_provider_call=lambda pid=None, cap=None: _reserve_llm_call(db, pid, cap))
     except Exception:  # noqa: BLE001 - provider failure must fall back deterministically
         answer = None
     session = db.get(AgentSession, session_id)
@@ -609,7 +629,7 @@ def _session_lock(session_id: int) -> threading.Lock:
 def send_message(db: Session, command: MessageCommand, ip: str, *,
                  notify_new_visitor: Notify = enqueue_new_visitor,
                  notify_owner: Notify = enqueue_owner) -> dict:
-    if not settings.agent_enabled:
+    if not _control(db)["enabled"]:
         raise HTTPException(status_code=503, detail="Agent is disabled")
     if not (command.content or "").strip():
         raise HTTPException(status_code=422, detail="Message must not be empty")

@@ -144,7 +144,9 @@ def run_retention(db: Session, now: datetime | None = None) -> dict[str, int]:
     # update), not creation: a long-lived conversation stays while it is
     # active. Accepted leads survive with session_id cleared; the rest
     # of the session (messages, other leads) is purged with it.
-    session_cutoff = now - timedelta(days=settings.agent_retention_days)
+    from app.services.agent_control import refresh_snapshot
+    retention_days = refresh_snapshot(db)["retention_days"]
+    session_cutoff = now - timedelta(days=retention_days)
     active_session_ids = db.query(AgentMessage.session_id).filter(
         AgentMessage.created_at >= session_cutoff)
     old_session_ids = [row[0] for row in db.query(AgentSession.id).filter(
