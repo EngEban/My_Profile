@@ -113,6 +113,8 @@ def test_smtp_outbox_retries_outside_request_and_claims_once(client_db, monkeypa
                 return self
             def __exit__(self, *args):
                 return False
+            def connect(self, host, port):
+                pass
             def starttls(self, context=None):
                 assert context is not None and context.verify_mode == ssl.CERT_REQUIRED
             def login(self, *args):

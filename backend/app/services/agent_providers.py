@@ -11,6 +11,8 @@ provider is configured, so existing deployments keep working.
 import http.client
 import json
 import logging
+import socket
+import ssl
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -49,8 +51,86 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def _open(request: urllib.request.Request, timeout: float):
-    opener = urllib.request.build_opener(_NoRedirectHandler)
+class _PinnedHTTPConnection(http.client.HTTPConnection):
+    """Connect to a pre-validated IP; Host header stays the hostname."""
+
+    def __init__(self, host, *, pinned_ip: str, **kwargs):
+        super().__init__(host, **kwargs)
+        self._pinned_ip = pinned_ip
+
+    def connect(self):
+        self.sock = socket.create_connection(
+            (self._pinned_ip, self.port), self.timeout, self.source_address)
+        if self._tunnel_host:
+            self._tunnel()
+
+
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    """Pinned-IP connect with TLS SNI/cert check against the hostname."""
+
+    def __init__(self, host, *, pinned_ip: str, **kwargs):
+        super().__init__(host, **kwargs)
+        self._pinned_ip = pinned_ip
+
+    def connect(self):
+        sock = socket.create_connection(
+            (self._pinned_ip, self.port), self.timeout, self.source_address)
+        if self._tunnel_host:
+            self.sock = sock
+            self._tunnel()
+            sock = self.sock
+        self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+
+
+class _PinnedHandlerMixin:
+    """Try each validated IP in order; never re-resolve the hostname."""
+
+    _connection_class: type = _PinnedHTTPConnection
+
+    def __init__(self, pinned_ips: list[str]):
+        super().__init__()
+        self._pinned_ips = pinned_ips
+
+    def do_open(self, http_class, req, **http_conn_args):
+        last_error: Exception | None = None
+        for ip in self._pinned_ips:
+            try:
+                return super().do_open(
+                    lambda host, _ip=ip, **kw: self._connection_class(
+                        host, pinned_ip=_ip, **kw),
+                    req, **http_conn_args)
+            except (OSError, http.client.HTTPException) as exc:
+                last_error = exc
+        raise urllib.error.URLError(last_error or "no validated address")
+
+
+class _PinnedHTTPHandler(_PinnedHandlerMixin, urllib.request.HTTPHandler):
+    _connection_class: type = _PinnedHTTPConnection
+
+
+class _PinnedHTTPSHandler(_PinnedHandlerMixin, urllib.request.HTTPSHandler):
+    _connection_class = _PinnedHTTPSConnection
+
+    def __init__(self, pinned_ips: list[str]):
+        urllib.request.HTTPSHandler.__init__(
+            self, context=ssl.create_default_context())
+        self._pinned_ips = pinned_ips
+
+    def do_open(self, http_class, req, **http_conn_args):
+        http_conn_args.setdefault("context", self._context)
+        return _PinnedHandlerMixin.do_open(self, http_class, req, **http_conn_args)
+
+
+def _open(request: urllib.request.Request, timeout: float,
+          pinned_ips: list[str] | None = None):
+    if pinned_ips:
+        # No env proxies: a proxy would resolve the hostname itself,
+        # defeating validation + pinning (and see the API key).
+        opener = urllib.request.build_opener(
+            _NoRedirectHandler, urllib.request.ProxyHandler({}),
+            _PinnedHTTPHandler(pinned_ips), _PinnedHTTPSHandler(pinned_ips))
+    else:
+        opener = urllib.request.build_opener(_NoRedirectHandler)
     return opener.open(request, timeout=timeout)
 
 
@@ -152,14 +232,15 @@ def _clean_tool_calls(raw) -> list[dict] | None:
     return calls
 
 
-def _assert_provider_host(provider: ProviderConfig) -> None:
+def _validated_provider_ips(provider: ProviderConfig) -> list[str]:
     """Resolve + validate the provider host right before connecting
-    (DNS-rebinding guard; loopback stays allowed for local models)."""
+    (fail-closed DNS-rebinding guard; loopback stays allowed for
+    local models). The returned IPs are pinned for the connection."""
     from urllib.parse import urlparse
 
-    from app.core.netguard import assert_public_host
+    from app.core.netguard import resolve_validated_ips
     host = urlparse(provider.base_url).hostname or ""
-    assert_public_host(
+    return resolve_validated_ips(
         host, allow_loopback=True,
         allow_internal=settings.agent_allow_internal_provider_hosts)
 
@@ -173,7 +254,12 @@ def chat_completion(provider: ProviderConfig, messages: list[dict],
     if tools:
         payload["tools"] = tools
         payload["tool_choice"] = "auto"
-    _assert_provider_host(provider)
+    from app.core.netguard import BlockedHostError
+    try:
+        pinned_ips = _validated_provider_ips(provider)
+    except BlockedHostError:
+        logger.warning("provider %s host blocked by SSRF guard", provider.name)
+        return None
     request = urllib.request.Request(
         provider.base_url.rstrip("/") + "/chat/completions",
         data=json.dumps(payload).encode("utf-8"),
@@ -181,7 +267,7 @@ def chat_completion(provider: ProviderConfig, messages: list[dict],
                  "Authorization": f"Bearer {provider.api_key}"},
         method="POST")
     try:
-        with _open(request, timeout) as response:
+        with _open(request, timeout, pinned_ips) as response:
             raw = response.read(MAX_PROVIDER_RESPONSE_BYTES + 1)
         if len(raw) > MAX_PROVIDER_RESPONSE_BYTES:
             logger.warning("provider %s response too large; falling back", provider.name)
@@ -218,7 +304,7 @@ def test_connection(provider: ProviderConfig, timeout: float = 8) -> dict:
     """GET /models with the stored key; never echoes the key or body."""
     from app.core.netguard import BlockedHostError
     try:
-        _assert_provider_host(provider)
+        pinned_ips = _validated_provider_ips(provider)
     except BlockedHostError:
         return {"ok": False,
                 "detail": "Provider host resolves to a non-public address."}
@@ -226,7 +312,7 @@ def test_connection(provider: ProviderConfig, timeout: float = 8) -> dict:
         provider.base_url.rstrip("/") + "/models",
         headers={"Authorization": f"Bearer {provider.api_key}"}, method="GET")
     try:
-        with _open(request, timeout) as response:
+        with _open(request, timeout, pinned_ips) as response:
             status = response.status
             raw = response.read(MAX_PROVIDER_RESPONSE_BYTES + 1)
         if status != 200:

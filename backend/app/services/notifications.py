@@ -119,9 +119,11 @@ def _send_email(recipient: str, subject: str, body: str,
     config = config or _smtp_config()
     if config is None:
         raise RuntimeError("SMTP is not configured")
-    from app.core.netguard import assert_public_host
-    assert_public_host(config["host"],
-                       allow_internal=settings.smtp_allow_internal_host)
+    from app.core.netguard import resolve_validated_ips
+    # Fail-closed resolve + pin: connect to a validated IP so smtplib
+    # never re-resolves the hostname unchecked (DNS rebinding).
+    pinned_ips = resolve_validated_ips(
+        config["host"], allow_internal=settings.smtp_allow_internal_host)
     implicit_tls = config["port"] == 465
     if config["username"] and config["password"] and not (
             implicit_tls or config["use_tls"]):
@@ -136,19 +138,27 @@ def _send_email(recipient: str, subject: str, body: str,
         msg["Reply-To"] = _header(reply_to)
     msg.set_content(body)
     context = ssl.create_default_context()
-    if implicit_tls:
-        with smtplib.SMTP_SSL(config["host"], config["port"], timeout=10,
-                              context=context) as smtp:
-            if config["username"] and config["password"]:
-                smtp.login(config["username"], config["password"])
-            smtp.send_message(msg)
-        return
-    with smtplib.SMTP(config["host"], config["port"], timeout=10) as smtp:
-        if config["use_tls"]:
-            smtp.starttls(context=context)
-        if config["username"] and config["password"]:
-            smtp.login(config["username"], config["password"])
-        smtp.send_message(msg)
+    last_error: Exception | None = None
+    for pinned_ip in pinned_ips:
+        try:
+            smtp: smtplib.SMTP = (
+                smtplib.SMTP_SSL(timeout=10, context=context)
+                if implicit_tls else smtplib.SMTP(timeout=10))
+            # _host drives TLS SNI/certificate hostname verification in
+            # both SMTP_SSL.connect and SMTP.starttls; the socket goes
+            # to the validated IP.
+            smtp._host = config["host"]  # type: ignore[attr-defined]
+            with smtp as conn:
+                conn.connect(pinned_ip, config["port"])
+                if not implicit_tls and config["use_tls"]:
+                    conn.starttls(context=context)
+                if config["username"] and config["password"]:
+                    conn.login(config["username"], config["password"])
+                conn.send_message(msg)
+            return
+        except (OSError, smtplib.SMTPException) as exc:
+            last_error = exc
+    raise last_error or RuntimeError("SMTP connection failed")
 
 
 def _claim(db: Session, row_id: int, now: datetime) -> str | None:

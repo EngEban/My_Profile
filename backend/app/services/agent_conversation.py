@@ -331,31 +331,49 @@ def _handle_confirmation(turn: _Turn) -> ConversationOutcome:
         state = {"intake": turn.intake, "awaiting_confirmation": True}
         return ConversationOutcome(reply=svc.summary_text(turn.intake, turn.lang), state=state)
     if svc.confirmation(turn.text) == "yes":
+        done_reply = ("تم، وصل طلبك لإيبان مصنّفاً وجاهزاً للمراجعة، وهو بيرد عليك بنفسه بالقرار النهائي."
+                      if turn.lang == "ar" else
+                      "Done — your request reached Eban classified and ready for review. He will reply himself with the final decision.")
+        # Idempotency is tied to this intake, not to session history:
+        # a repeated confirmation of the same intake returns its lead,
+        # while a later intake in the same session creates a new one.
+        intake_key = str(turn.intake.get("_intake_id") or "") or secrets.token_hex(16)
         existing = (turn.db.query(AgentLead)
-                    .filter(AgentLead.session_id == turn.session.id).first())
+                    .filter(AgentLead.session_id == turn.session.id,
+                            AgentLead.intake_key == intake_key).first())
         if existing is not None:
-            return ConversationOutcome(
-                reply=("تم، وصل طلبك لإيبان مصنّفاً وجاهزاً للمراجعة، وهو بيرد عليك بنفسه بالقرار النهائي."
-                       if turn.lang == "ar" else
-                       "Done — your request reached Eban classified and ready for review. He will reply himself with the final decision."),
-                state={"lead_id": existing.id}, lead_created=True)
+            return ConversationOutcome(reply=done_reply,
+                                       state={"lead_id": existing.id},
+                                       lead_created=True)
         cls = svc.classify(turn.intake)
-        lead = AgentLead(session_id=turn.session.id,
+        lead = AgentLead(session_id=turn.session.id, intake_key=intake_key,
                          summary=svc.summary_text(turn.intake, turn.lang),
                          draft_reply=svc.draft_reply(turn.intake, turn.lang), **cls,
                          **{k: str(turn.intake.get(k) or "") for k in svc.INTAKE_FIELDS})
-        turn.db.add(lead)
-        turn.db.flush()
-        turn.notify_owner(
-            turn.db, f"New classified portfolio lead #{lead.id} ({cls['priority']})",
-            f"{lead.summary}\n\nPriority: {cls['priority']} · Fit: {cls['fit']} · "
-            f"Seriousness: {cls['seriousness']}\nReview in the admin dashboard. "
-            "No price, date, or acceptance was promised.")
-        return ConversationOutcome(
-            reply=("تم، وصل طلبك لإيبان مصنّفاً وجاهزاً للمراجعة، وهو بيرد عليك بنفسه بالقرار النهائي."
-                   if turn.lang == "ar" else
-                   "Done — your request reached Eban classified and ready for review. He will reply himself with the final decision."),
-            state={"lead_id": lead.id}, lead_created=True)
+        try:
+            # Savepoint: a concurrent confirmation of the same intake
+            # hits the unique (session_id, intake_key) index; roll back
+            # only this lead + its notification, keep the visitor turn.
+            with turn.db.begin_nested():
+                turn.db.add(lead)
+                turn.db.flush()
+                turn.notify_owner(
+                    turn.db, f"New classified portfolio lead #{lead.id} ({cls['priority']})",
+                    f"{lead.summary}\n\nPriority: {cls['priority']} · Fit: {cls['fit']} · "
+                    f"Seriousness: {cls['seriousness']}\nReview in the admin dashboard. "
+                    "No price, date, or acceptance was promised.")
+        except IntegrityError:
+            existing = (turn.db.query(AgentLead)
+                        .filter(AgentLead.session_id == turn.session.id,
+                                AgentLead.intake_key == intake_key).first())
+            if existing is None:
+                raise
+            return ConversationOutcome(reply=done_reply,
+                                       state={"lead_id": existing.id},
+                                       lead_created=True)
+        return ConversationOutcome(reply=done_reply,
+                                   state={"lead_id": lead.id},
+                                   lead_created=True)
     if svc.confirmation(turn.text) == "no" or svc.is_cancel(turn.text):
         return _cancel_outcome(turn.lang)
     if svc.asks_commitment(turn.text):
@@ -422,6 +440,9 @@ def _handle_new_intake(turn: _Turn) -> ConversationOutcome:
             turn, "A serious visitor started talking to your profile agent",
             f"Language: {turn.lang}\nFirst message: {turn.text[:500]}\n"
             "Open the admin dashboard to take over, or the agent will record and classify the request.")
+    # A fresh intake gets a fresh idempotency key, so confirming it
+    # creates a new lead even if this session produced one before.
+    turn.intake["_intake_id"] = secrets.token_hex(16)
     turn.intake.setdefault("initial_message", turn.text[:500])
     first = svc.next_intake_field(turn.intake) or "description"
     prefix = svc.commitment_reply(turn.lang) + "\n" if svc.asks_commitment(turn.text) else ""
@@ -506,49 +527,67 @@ def _state_version(state) -> int:
     return value if isinstance(value, int) else 0
 
 
+class _TurnSuperseded(Exception):
+    """The turn lost the session CAS before anything was committed."""
+
+
 def _finalize(db, session, visitor_msg, reply, lang, state,
               lead_created=False, client_message_id=None,
-              drop_reply_if_not_agent=False, expected_version=None):
-    if session.mode == "agent":
-        current_version = _state_version(session.state)
-        if expected_version is None:
-            expected_version = current_version
-        # Real compare-and-swap in SQL: only the worker whose expected
-        # version still matches may advance the state. A losing worker
-        # rolls back its whole transaction (including any lead it just
-        # created), so two workers can never double-finalize or create
-        # duplicate leads for one session. The unique index on
-        # agent_leads.session_id is the second line of defense.
-        from sqlalchemy import update as _update
-        result = db.execute(
-            _update(AgentSession)
-            .where(AgentSession.id == session.id,
-                   AgentSession.state_version == expected_version)
-            .values(state={**state, "_v": expected_version + 1},
-                    state_version=expected_version + 1))
-        if result.rowcount != 1:
-            db.rollback()
-            fresh = db.get(AgentSession, session.id)
-            fresh_state = dict((fresh.state if fresh else None) or {})
-            return {"reply": None, "language": lang,
-                    "lead_created": bool(fresh_state.get("lead_id")),
-                    "mode": fresh.mode if fresh else session.mode,
-                    "visitor_message_id": visitor_msg.id,
-                    "reply_message_id": None, "superseded": True}
-        session.state = {**state, "_v": expected_version + 1}
-        session.state_version = expected_version + 1
-    elif drop_reply_if_not_agent:
+              drop_reply_if_not_agent=False, expected_version=None,
+              expected_mode=None):
+    """Commit one turn iff the session is still in the expected mode
+    at the expected version (real compare-and-swap in SQL).
+
+    Owner takeover/reply/release/close bump state_version and change
+    mode atomically, so stale agent work can never finalize after a
+    takeover. On CAS loss the whole uncommitted turn rolls back
+    (lead/outbox included) and the result says ``superseded``; the
+    visitor message id is reported only if that message actually
+    exists in the database after the rollback — otherwise the caller
+    retries the turn against fresh state instead of reporting a
+    rolled-back message as accepted.
+    """
+    if expected_version is None:
+        # The column is authoritative; state["_v"] is its legacy
+        # mirror (backfilled by migration 0014, kept in sync here).
+        expected_version = session.state_version or 0
+    if expected_mode is None:
+        expected_mode = session.mode
+    if drop_reply_if_not_agent and expected_mode != "agent":
         reply = None
+    result = cast("CursorResult", db.execute(
+        update(AgentSession)
+        .where(AgentSession.id == session.id,
+               AgentSession.state_version == expected_version,
+               AgentSession.mode == expected_mode)
+        .values(state={**state, "_v": expected_version + 1},
+                state_version=expected_version + 1)))
+    if result.rowcount != 1:
+        visitor_id = visitor_msg.id if visitor_msg is not None else None
+        db.rollback()
+        fresh = db.get(AgentSession, session.id)
+        fresh_state = dict((fresh.state if fresh else None) or {})
+        persisted = (visitor_id is not None
+                     and db.get(AgentMessage, visitor_id) is not None)
+        return {"reply": None, "language": lang,
+                "lead_created": bool(fresh_state.get("lead_id")),
+                "mode": fresh.mode if fresh else session.mode,
+                "visitor_message_id": visitor_id if persisted else None,
+                "reply_message_id": None, "superseded": True,
+                "_visitor_persisted": persisted}
+    session.state = {**state, "_v": expected_version + 1}
+    session.state_version = expected_version + 1
     reply_msg = add_message(db, session, "agent", reply) if reply else None
     db.flush()
-    result = {"reply": reply, "language": lang,
-              "lead_created": lead_created, "mode": session.mode,
-              "visitor_message_id": visitor_msg.id,
-              "reply_message_id": reply_msg.id if reply_msg else None}
+    result_payload = {"reply": reply, "language": lang,
+                      "lead_created": lead_created, "mode": session.mode,
+                      "visitor_message_id": visitor_msg.id,
+                      "reply_message_id": reply_msg.id if reply_msg else None,
+                      "superseded": False}
     if client_message_id:
-        visitor_msg.response_payload = result
+        visitor_msg.response_payload = result_payload
     db.commit()
-    return result
+    return result_payload
 
 
 def _apply_tool_effects(db, session, outcome, lang, notify_owner) -> None:
@@ -567,6 +606,7 @@ def _apply_tool_effects(db, session, outcome, lang, notify_owner) -> None:
     draft = dict(getattr(context, "draft", {}) or {})
     if draft:
         intake = dict(state.get("intake") or {})
+        intake.setdefault("_intake_id", secrets.token_hex(16))
         intake.update({k: str(v)[:1000] for k, v in draft.items()})
         next_field = svc.next_intake_field(intake)
         if next_field:
@@ -604,6 +644,20 @@ def _complete_prepared(db, session, visitor_msg, outcome, lang, notify_owner=enq
                        base_version=0):
     """End the DB transaction before any provider call, then reload rows."""
     session_id, visitor_message_id = session.id, visitor_msg.id
+    # CAS before committing: if another worker or an owner takeover
+    # advanced the session, this turn is superseded and nothing of it
+    # (visitor message included) is committed; the caller retries the
+    # message against fresh state. The provider has not been called yet.
+    cas = cast("CursorResult", db.execute(
+        update(AgentSession)
+        .where(AgentSession.id == session_id,
+               AgentSession.state_version == base_version,
+               AgentSession.mode == "agent")
+        .values(state={**outcome.state, "_v": base_version + 1},
+                state_version=base_version + 1)))
+    if cas.rowcount != 1:
+        db.rollback()
+        raise _TurnSuperseded
     session.state = {**outcome.state, "_v": base_version + 1}
     session.state_version = base_version + 1
     if visitor_msg.client_message_id:
@@ -686,56 +740,85 @@ def _send_message_locked(db: Session, command: MessageCommand, ip: str,
         prepared = {"fallback": payload.get("fallback")}
         reply = _fallback_answer(prepared, payload.get("suffix") or "", lang)
         stale_state = payload.get("state") or dict(session.state or {})
-        return _finalize(db, session, visitor_msg, reply, lang,
-                         stale_state,
-                         client_message_id=command.client_message_id,
-                         drop_reply_if_not_agent=True,
-                         expected_version=_state_version(stale_state))
+        result = _finalize(db, session, visitor_msg, reply, lang,
+                           stale_state,
+                           client_message_id=command.client_message_id,
+                           drop_reply_if_not_agent=True,
+                           expected_version=_state_version(stale_state),
+                           expected_mode="agent")
+        result.pop("_visitor_persisted", None)
+        return result
     if duplicate is not None:
         return duplicate
-    count = _enforce_limits(db, session, ip)
-    text = command.content.strip()
-    lang, visitor_msg, duplicate = _record_visitor_message(
-        db, session, command, text, session.language)
-    if duplicate is not None:
-        if "_stale_visitor_message_id" in duplicate:
-            raise HTTPException(status_code=409,
-                                detail="Message is still being processed; retry shortly.")
-        return duplicate
-    state = dict(session.state or {})
-    base_version = _state_version(state)
-    turn = _Turn(db=db, session=session, text=text, lang=lang, state=state,
-                 intake=dict(state.get("intake") or {}), visitor_count=count,
-                 visitor_message=visitor_msg, notify_new_visitor=notify_new_visitor,
-                 notify_owner=notify_owner)
-    _notify_first_visitor(turn)
-    outcome = None
-    try:
-        outcome = _route_turn(turn)
-        expected_version = base_version
-        if outcome.prepared is not None:
-            session, visitor_msg = _complete_prepared(
-                db, session, visitor_msg, outcome, lang, notify_owner,
-                base_version=base_version)
-            expected_version = base_version + 1
-        return _finalize(db, session, visitor_msg, outcome.reply, lang,
-                         outcome.state, lead_created=outcome.lead_created,
-                         client_message_id=command.client_message_id,
-                         drop_reply_if_not_agent=outcome.prepared is not None,
-                         expected_version=expected_version)
-    except HTTPException:
-        db.rollback()
-        raise
-    except Exception:
-        db.rollback()
-        if outcome is None or not outcome.committed:
+    # CAS-loser retry: if another worker (or an owner takeover)
+    # advanced the session mid-turn and our visitor message was not
+    # committed, reprocess the same message against fresh state
+    # instead of silently dropping it. Rolled-back leads/outbox rows
+    # from the losing attempt cannot duplicate. If the message *was*
+    # committed (provider path), the superseded result is returned
+    # as-is with its real, persisted id.
+    for _attempt in range(3):
+        db.refresh(session)
+        if session.mode == "closed":
+            raise HTTPException(status_code=404, detail="Session not found")
+        count = _enforce_limits(db, session, ip)
+        text = command.content.strip()
+        lang, visitor_msg, duplicate = _record_visitor_message(
+            db, session, command, text, session.language)
+        if duplicate is not None:
+            if "_stale_visitor_message_id" in duplicate:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Message is still being processed; retry shortly.")
+            return duplicate
+        state = dict(session.state or {})
+        base_version = session.state_version or 0
+        base_mode = session.mode
+        turn = _Turn(db=db, session=session, text=text, lang=lang, state=state,
+                     intake=dict(state.get("intake") or {}),
+                     visitor_count=count, visitor_message=visitor_msg,
+                     notify_new_visitor=notify_new_visitor,
+                     notify_owner=notify_owner)
+        _notify_first_visitor(turn)
+        outcome = None
+        try:
+            outcome = _route_turn(turn)
+            expected_version = base_version
+            if outcome.prepared is not None:
+                session, visitor_msg = _complete_prepared(
+                    db, session, visitor_msg, outcome, lang, notify_owner,
+                    base_version=base_version)
+                expected_version = base_version + 1
+            result = _finalize(
+                db, session, visitor_msg, outcome.reply, lang,
+                outcome.state, lead_created=outcome.lead_created,
+                client_message_id=command.client_message_id,
+                drop_reply_if_not_agent=outcome.prepared is not None,
+                expected_version=expected_version, expected_mode=base_mode)
+        except _TurnSuperseded:
+            continue
+        except HTTPException:
+            db.rollback()
             raise
-        # The visitor message is already committed; never leave it in
-        # "processing" — finalize with the deterministic fallback.
-        fresh_session = db.get(AgentSession, session.id) or session
-        fresh_visitor_msg = db.get(AgentMessage, visitor_msg.id) or visitor_msg
-        reply = _fallback_answer(outcome.prepared, outcome.prepared_suffix, lang)
-        return _finalize(db, fresh_session, fresh_visitor_msg, reply, lang, outcome.state,
-                         client_message_id=command.client_message_id,
-                         drop_reply_if_not_agent=True,
-                         expected_version=base_version + 1)
+        except Exception:
+            db.rollback()
+            if outcome is None or not outcome.committed:
+                raise
+            # The visitor message is already committed; never leave it
+            # in "processing" — finalize with the deterministic fallback.
+            fresh_session = db.get(AgentSession, session.id) or session
+            fresh_visitor_msg = db.get(AgentMessage, visitor_msg.id) or visitor_msg
+            reply = _fallback_answer(outcome.prepared,
+                                     outcome.prepared_suffix, lang)
+            result = _finalize(
+                db, fresh_session, fresh_visitor_msg, reply, lang,
+                outcome.state, client_message_id=command.client_message_id,
+                drop_reply_if_not_agent=True,
+                expected_version=base_version + 1, expected_mode="agent")
+        persisted = result.pop("_visitor_persisted", True)
+        if result.get("superseded") and not persisted:
+            continue
+        return result
+    raise HTTPException(
+        status_code=409,
+        detail="Conversation changed concurrently; please retry.")

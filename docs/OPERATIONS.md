@@ -81,10 +81,11 @@
 - Frontend: `npm ci` from `package-lock.json`. Backend production image installs
   `requirements.lock.txt` (exact pins, including transitive dependencies);
   `requirements.txt` declares the allowed ranges and must stay compatible
-  with every lock pin. `requirements-dev.txt` builds on the lock, so dev/CI
-  test the versions that ship.
-- CI installs the lock first, then dev tools constrained by the lock, and
-  runs `pip-audit` against `requirements.lock.txt` plus `npm audit` for the
+  with every lock pin. `requirements-dev.txt` declares the dev tools;
+  `requirements-dev.lock.txt` pins them and their transitive dependencies.
+- CI installs exactly `requirements.lock.txt` + `requirements-dev.lock.txt`
+  (the same files it audits) and runs `pip-audit` against both, plus
+  `npm audit` for the
   frontend. A red audit means a known-vulnerable pin: update it deliberately.
 - Dependabot (`.github/dependabot.yml`) proposes weekly grouped updates for
   pip, npm, GitHub Actions and Docker/Compose images. Review Python PRs so

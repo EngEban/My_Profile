@@ -112,7 +112,7 @@ def test_provider_host_dns_rebinding_blocked(monkeypatch):
         id=1, name="x", base_url="https://evil.example.com/v1",
         model="m", api_key="k", daily_cap=10)
     with pytest.raises(netguard.BlockedHostError):
-        agent_providers._assert_provider_host(provider)
+        agent_providers._validated_provider_ips(provider)
     assert agent_providers.test_connection(provider)["ok"] is False
 
 

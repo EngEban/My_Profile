@@ -84,12 +84,13 @@ def test_dev_requirements_build_on_the_lock_not_open_ranges():
 
 def test_ci_installs_locked_deps_and_audits_them():
     workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
-    # backend, postgres-migrations and e2e jobs all install the lock first
-    # and constrain the dev install with it.
+    # backend, postgres-migrations and e2e jobs install exactly the
+    # two lockfiles that pip-audit checks (prod + dev), nothing looser.
     assert workflow.count("pip install -r backend/requirements.lock.txt") == 3
     assert workflow.count(
-        "pip install -r backend/requirements-dev.txt -c backend/requirements.lock.txt"
+        "pip install -r backend/requirements-dev.lock.txt -c backend/requirements.lock.txt"
     ) == 3
+    assert "pip install -r backend/requirements-dev.txt" not in workflow
     assert "pip_audit -r backend/requirements.lock.txt" in workflow
     for job in ("backend:", "postgres-migrations:", "frontend:", "e2e:", "docker:", "compose:"):
         assert job in workflow, f"CI job missing: {job}"
