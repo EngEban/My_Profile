@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Check, Eye, EyeOff, FileText, ImagePlus, Save, X } from 'lucide-react'
 import Markdown from './Markdown'
+import ConfirmDialog from './ConfirmDialog'
 import { useModalFocus } from './useModalFocus'
 import { fieldErrorsFromError, mediaUrl, type FieldErrors } from '../api/client'
 import type { MediaPageResponse } from '../api/generated'
@@ -30,11 +31,12 @@ export default function ContentEditor({ title, fields, initial, onClose, onSave,
   const [formError, setFormError] = useState('')
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
   const [fullPreview, setFullPreview] = useState(false)
+  const [confirmDiscard, setConfirmDiscard] = useState(false)
   const editorRef = useRef<HTMLDivElement>(null)
   const previewRef = useRef<HTMLElement>(null)
   const initialSnapshot = useRef('')
   const isDirty = () => initialSnapshot.current !== '' && JSON.stringify(form) !== initialSnapshot.current
-  const requestClose = () => { if (!isDirty() || window.confirm('Discard unsaved changes?')) onClose() }
+  const requestClose = () => { if (!isDirty()) onClose(); else setConfirmDiscard(true) }
   useEffect(() => {
     const onBeforeUnload = (e: BeforeUnloadEvent) => { if (isDirty()) e.preventDefault() }
     window.addEventListener('beforeunload', onBeforeUnload)
@@ -130,7 +132,7 @@ export default function ContentEditor({ title, fields, initial, onClose, onSave,
     }
   }
 
-  return <><div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) requestClose() }}><div ref={editorRef} className="editor-modal" role="dialog" aria-modal="true" aria-label={title} tabIndex={-1}>
+  return <><ConfirmDialog open={confirmDiscard} title="Discard changes" confirmLabel="Discard" message="Discard unsaved changes?" onCancel={() => setConfirmDiscard(false)} onConfirm={() => { setConfirmDiscard(false); onClose() }} /><div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) requestClose() }}><div ref={editorRef} className="editor-modal" role="dialog" aria-modal="true" aria-label={title} tabIndex={-1}>
     <div className="editor-header"><div><span className="eyebrow">CONTENT WORKSPACE</span><h2>{title}</h2><p>Fill in the details below. Preview the complete entry before saving or publishing.</p></div><div className="editor-header-actions"><button type="button" className="button button-secondary" onClick={() => setFullPreview(true)}><Eye size={15} /> Preview entry</button><button type="button" className="icon-button" onClick={requestClose} aria-label="Close editor"><X size={20} /></button></div></div>
     <form onSubmit={submit} className="editor-form"><div className="editor-fields">{fields.map(field => {
       const value = form[field.name]
@@ -161,7 +163,7 @@ export default function ContentEditor({ title, fields, initial, onClose, onSave,
                 return <label key={item.id} className={selected ? 'selected' : ''}><input type="checkbox" checked={selected} onChange={event => update(field.name, event.target.checked ? [...selectedIds, item.id] : selectedIds.filter(id => id !== item.id))} /><img src={mediaUrl(item.url)} alt={item.filename} /><span>{item.filename}</span></label>
               }) : <p>No images uploaded yet. Add images in the Media Library first.</p>}</div>
                 : field.type === 'tags' ? <input id={`field-${field.name}`} value={textValue} onChange={event => update(field.name, event.target.value)} placeholder={field.placeholder || 'Enter values separated by commas'} />
-                  : <input id={`field-${field.name}`} dir={field.name.endsWith('_ar') ? 'rtl' : undefined} lang={field.name.endsWith('_ar') ? 'ar' : undefined} type={field.type === 'number' ? 'number' : 'text'} min={field.type === 'number' && field.name === 'proficiency' ? 0 : undefined} max={field.type === 'number' && field.name === 'proficiency' ? 100 : undefined} value={textValue} onChange={event => update(field.name, event.target.value)} placeholder={field.placeholder || ''} required={field.required} />}
+                  : <input id={`field-${field.name}`} type={field.type === 'number' ? 'number' : field.type === 'date' ? 'date' : 'text'} lang={field.type === 'number' || field.type === 'date' ? 'en' : field.name.endsWith('_ar') ? 'ar' : undefined} dir={field.type === 'number' || field.type === 'date' ? 'ltr' : field.name.endsWith('_ar') ? 'rtl' : undefined} min={field.type === 'number' && field.name === 'proficiency' ? 0 : undefined} max={field.type === 'number' && field.name === 'proficiency' ? 100 : undefined} value={textValue} onChange={event => update(field.name, event.target.value)} placeholder={field.placeholder || ''} required={field.required} />}
           {fieldErrors[field.name] && <small className="form-error" role="alert">{fieldErrors[field.name]}</small>}
           {field.help && <small className="field-help">{field.help}</small>}
         </>}

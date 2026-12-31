@@ -169,20 +169,6 @@ focus states and resilient public UI. */
   border-color: #245BFF;
   color: #245BFF;
   background: #f5f8ff;
-}/* إخفاء رابط الأدمن في الفوتر عن الزوار — إظهاره فقط للأدمن عبر CSS */
-.footer-admin-link{
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 5px 9px;
-  border-radius: 5px;
-  background: #eef3ff;
-  color: #3d5bce !important;
-  font-size: 9px;
-  font-weight: 700;
-  margin-top: 4px;
-}.footer-admin-link:hover{
-  background: #dde6ff;
 }/* أنماط الطباعة */
 @media print{
   /* إخفاء كل ما لا نريد طباعته */

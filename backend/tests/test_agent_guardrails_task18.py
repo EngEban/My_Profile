@@ -111,7 +111,9 @@ def test_commitment_question_returns_fixed_reply_without_model(monkeypatch):
                                json={"session_token": token, "content": text})
             assert resp.status_code == 200
             lang = lang_of(text)
-            assert svc.commitment_reply(lang) in resp.json()["reply"]
+            # Category-specific wording (price/deadline/acceptance),
+            # same deterministic guardrail, never the model.
+            assert svc.commitment_reply(lang, text) in resp.json()["reply"]
     assert calls == []
 
 

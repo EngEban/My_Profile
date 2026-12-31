@@ -87,6 +87,7 @@ class ProviderResponse(BaseModel):
 class ProviderListResponse(BaseModel):
     items: list[ProviderResponse]
     presets: list[dict]
+    secrets_configured: bool = False
 
 
 class NotificationSettingsInput(BaseModel):

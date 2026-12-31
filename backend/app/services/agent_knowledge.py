@@ -42,7 +42,7 @@ def knowledge_answer(db, text: str, lang: str) -> str | None:
             lines.append(f"• {title}" + (f" — {excerpt}" if excerpt else "") + f" (/{lang}/projects/{p.slug})")
         head = "من مشاريع إيبان المنشورة:" if lang == "ar" else "From Eban's published projects:"
         return _sanitized(head + "\n" + "\n".join(lines), lang)
-    if any(k in low for k in ("who", "about", "من هو", "عنه", "خبرة", "experience")):
+    if any(k in low for k in ("who", "about", "من هو", "عنه", "خبرة", "خبره", "experience", "تطوير", "web development")):
         profile = db.query(Profile).order_by(Profile.id.asc()).first()
         if profile:
             bio = (profile.bio_ar or profile.bio or profile.professional_summary_ar or profile.professional_summary) if lang == "ar" \

@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
 import { useModalFocus } from './useModalFocus'
+import ConfirmDialog from './ConfirmDialog'
 import { History, RotateCcw, X } from 'lucide-react'
 import { api } from '../api/client'
 import type { ContentRecordResponse, RevisionPageResponse, RevisionRecord } from '../api/generated'
@@ -19,20 +20,23 @@ export default function RevisionHistory({ entityType, entityId, title, onClose, 
   const [page, setPage] = useState(1)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [pending, setPending] = useState<Revision | null>(null)
+  const [busy, setBusy] = useState(false)
   const pageSize = 10
   const revisionsQuery = useApiQuery<RevisionPageResponse>(queryKeys.revisions(entityType, entityId, page), '/admin/revisions', { params: { entity_type: entityType, entity_id: entityId, page, page_size: pageSize }, staleTime: 10_000, placeholderData: previous => previous })
   const items = revisionsQuery.data?.items || []
   const total = revisionsQuery.data?.total || 0
   const loading = revisionsQuery.isPending
   const load = () => revisionsQuery.refetch()
-  const restore = async (revision: Revision) => {
-    if (!window.confirm(`Restore revision #${revision.id} (${revision.action})? The current version is kept in history.`)) return
-    setError(''); setNotice('')
+  const restore = async () => {
+    if (!pending) return
+    setBusy(true); setError(''); setNotice('')
     try {
-      await api.post<ContentRecordResponse>(`/admin/revisions/${revision.id}/restore`)
-      setNotice(`Revision #${revision.id} restored.`)
+      await api.post<ContentRecordResponse>(`/admin/revisions/${pending.id}/restore`)
+      setNotice(`Revision #${pending.id} restored.`); setPending(null)
       onRestored(); await load()
     } catch (err) { setError(err instanceof Error ? err.message : 'Unable to restore revision') }
+    finally { setBusy(false) }
   }
   const pageCount = Math.max(1, Math.ceil(total / pageSize))
   return <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>
@@ -44,8 +48,8 @@ export default function RevisionHistory({ entityType, entityId, title, onClose, 
       {loading ? <div className="table-loading"><span className="spinner" /> Loading revisions…</div>
         : items.length ? <div className="message-list">{items.map(revision => <div className="message-row" key={revision.id}>
             <span className="message-main"><span className="message-line"><strong>#{revision.id} · {revision.action}</strong>
-              <time>{revision.created_at ? new Date(revision.created_at).toLocaleString() : ''}</time></span></span>
-            <button type="button" className="button button-secondary" onClick={() => void restore(revision)}>
+              <time dir="ltr">{revision.created_at ? new Date(revision.created_at).toLocaleString('en-GB') : ''}</time></span></span>
+            <button type="button" className="button button-secondary" onClick={() => { setError(''); setPending(revision) }}>
               <RotateCcw size={14} /> Restore</button>
           </div>)}</div>
         : <div className="empty-state"><strong>No revisions yet</strong><span>Changes to this item will appear here.</span></div>}
@@ -54,5 +58,6 @@ export default function RevisionHistory({ entityType, entityId, title, onClose, 
           <span>Page {page} of {pageCount}</span>
           <button disabled={page >= pageCount} onClick={() => setPage(p => p + 1)}>Next</button></div></div>
     </div>
+    <ConfirmDialog open={pending !== null} title="Restore revision" confirmLabel="Restore" message={pending ? `Restore revision #${pending.id} (${pending.action})? The current version is kept in history.` : ''} busy={busy} error={pending ? error : ''} onCancel={() => setPending(null)} onConfirm={() => void restore()} />
   </div>
 }

@@ -310,3 +310,15 @@
 .agent-chat{ display: none !important; }.public-site .detail-content-layout{ grid-template-columns: 1fr !important; }.public-site a{ text-decoration: underline; }.public-site .markdown-body pre,
 .public-site .markdown-body code{ border: 1px solid #999 !important; }
 }
+
+/* QA 2026-12-31: tighter vertical rhythm, validation hint clear of sticky header */
+.public-site .hero-section{min-height:0;padding-top:56px;padding-bottom:40px}
+.public-site .public-section{padding-top:44px}
+.public-site .research-band,.public-site .home-about-band{margin-top:44px;padding:44px 0}
+.public-site .contact-cta{margin-top:44px}
+.public-site .about-intro{margin-bottom:44px}
+.public-site .about-section{margin-bottom:40px}
+.public-site .collection-page,.public-site .about-page,.public-site .contact-page{padding-top:48px}
+.public-site .public-page-heading{margin-bottom:32px}
+.public-site input,.public-site textarea,.public-site select{scroll-margin-top:110px}
+.public-site .footer-bottom{gap:16px;flex-wrap:wrap}

@@ -81,7 +81,8 @@ def test_forbidden_topic_and_commitment_guardrails(monkeypatch):
         token = _session(client)["session_token"]
         assert "ما عندي معلومات منشورة" in _msg(client, token, "شو هو project-x؟")["reply"]
         reply = _msg(client, token, "شو سعر المشروع وموعد التسليم؟")["reply"]
-        assert "ما بقدر أحدد سعر" in reply
+        # Category-specific refusal: price wording, no figure/date promised.
+        assert "السعر بيحدده إيبان" in reply
 
 
 def test_full_intake_creates_classified_lead(monkeypatch):

@@ -3,6 +3,7 @@ import { FileImage, FileText, ImagePlus, Search, Trash2, UploadCloud } from 'luc
 import { api, mediaUrl } from '../api/client'
 import type { MediaPageResponse, MediaRecordResponse, MessageResponse } from '../api/generated'
 import { queryClient, queryKeys, useApiQuery } from '../api/query'
+import ConfirmDialog from '../components/ConfirmDialog'
 
 type MediaItem = MediaRecordResponse
 export default function MediaPage() {
@@ -14,6 +15,8 @@ export default function MediaPage() {
   const [altDrafts, setAltDrafts] = useState<Record<number, string>>({})
   const [savingAlt, setSavingAlt] = useState<number | null>(null)
   const [page, setPage] = useState(1)
+  const [pendingDelete, setPendingDelete] = useState<MediaItem | null>(null)
+  const [deleting, setDeleting] = useState(false)
   const [debouncedSearch, setDebouncedSearch] = useState('')
   useEffect(() => { const timer = setTimeout(() => setDebouncedSearch(search.trim()), search ? 300 : 0); return () => clearTimeout(timer) }, [search])
   const pageSize = 60
@@ -78,11 +81,11 @@ export default function MediaPage() {
     catch (err) { setError(err instanceof Error ? err.message : 'Unable to save alternative text') }
     finally { setSavingAlt(null) }
   }
-  const remove = async (item: MediaItem) => {
-    // The list API carries no usage data; the server refuses (409) when the
-    // file is referenced, and that error is surfaced below.
-    if (!window.confirm(`Delete ${item.filename} permanently? Media files are not soft-deleted. If the file is used by any content, deletion will be blocked.`)) return
-    try { await api.delete<MessageResponse>(`/admin/media/${item.id}`); setSuccess('Media file deleted.'); load() } catch (err) { setError(err instanceof Error ? err.message : 'Delete failed') }
+  const remove = async () => {
+    if (!pendingDelete) return
+    setDeleting(true); setError(''); setSuccess('')
+    try { await api.delete<MessageResponse>(`/admin/media/${pendingDelete.id}`); setPendingDelete(null); setSuccess('Media file deleted.'); load() } catch (err) { setError(err instanceof Error ? err.message : 'Delete failed') }
+    finally { setDeleting(false) }
   }
   const filtered = items
   const formatBytes = (bytes: number) => bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(0)} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`
@@ -91,7 +94,7 @@ export default function MediaPage() {
     {uploading && uploadProgress !== null && <div className="alert" role="status">Uploading… {uploadProgress}%<div className="completion-progress"><span style={{ width: `${uploadProgress}%` }} /></div></div>}
     {(actionError || mediaQuery.error?.message) && <div className="alert alert-error">{actionError || mediaQuery.error?.message}</div>}{success && <div className="alert alert-success">{success}</div>}
     <section className="panel media-panel"><div className="content-toolbar"><div><strong className="media-count">{total} assets</strong><span className="muted-cell"> in your library</span></div><div className="search-field"><Search size={16} /><input aria-label="Search files" value={search} onChange={e => { setSearch(e.target.value); setPage(1) }} placeholder="Search files…" /></div></div>
-      {loading && !items.length ? <div className="table-loading"><span className="spinner" /> Loading media…</div> : filtered.length ? <div className="media-grid">{filtered.map(item => <article className="media-card" key={item.id}><div className="media-preview">{item.mime_type.startsWith('image/') ? <img src={mediaUrl(item.url)} alt={item.alt_text || item.filename} loading="lazy" decoding="async" /> : <div className="pdf-preview"><FileText size={30} /><span>PDF</span></div>}<button className="media-delete" onClick={() => remove(item)} title="Delete asset" aria-label={`Delete ${item.filename}`}><Trash2 size={15} /></button></div><div className="media-info"><strong title={item.filename}>{item.filename}</strong><div><span>{formatBytes(item.size_bytes)}</span><span>#{item.id}</span></div>{item.mime_type.startsWith('image/') && <div className="media-alt-editor"><label htmlFor={`media-alt-${item.id}`}>Alternative text</label><input id={`media-alt-${item.id}`} value={altDrafts[item.id] ?? item.alt_text ?? ''} onChange={event => setAltDrafts(current => ({ ...current, [item.id]: event.target.value }))} placeholder="Describe the image for accessibility" maxLength={255} /><button type="button" className="button button-secondary" onClick={() => void saveAlt(item)} disabled={savingAlt === item.id}>{savingAlt === item.id ? 'Saving…' : 'Save alt text'}</button></div>}</div></article>)}</div> : <div className="empty-state"><div className="empty-icon"><FileImage size={20} /></div><strong>{search ? 'No matching files' : 'Your media library is empty'}</strong><span>{search ? 'Try another filename.' : 'Upload an image or PDF to get started.'}</span><label className="button button-secondary upload-button">Choose files<input type="file" multiple onChange={upload} /></label></div>}
+      {loading && !items.length ? <div className="table-loading"><span className="spinner" /> Loading media…</div> : filtered.length ? <div className="media-grid">{filtered.map(item => <article className="media-card" key={item.id}><div className="media-preview">{item.mime_type.startsWith('image/') ? <img src={mediaUrl(item.url)} alt={item.alt_text || item.filename} loading="lazy" decoding="async" /> : <div className="pdf-preview"><FileText size={30} /><span>PDF</span></div>}<button className="media-delete" onClick={() => { setError(''); setPendingDelete(item) }} title="Delete asset" aria-label={`Delete ${item.filename}`}><Trash2 size={15} /></button></div><div className="media-info"><strong title={item.filename}>{item.filename}</strong><div><span>{formatBytes(item.size_bytes)}</span><span>#{item.id}</span></div>{item.mime_type.startsWith('image/') && <div className="media-alt-editor"><label htmlFor={`media-alt-${item.id}`}>Alternative text</label><input id={`media-alt-${item.id}`} value={altDrafts[item.id] ?? item.alt_text ?? ''} onChange={event => setAltDrafts(current => ({ ...current, [item.id]: event.target.value }))} placeholder="Describe the image for accessibility" maxLength={255} /><button type="button" className="button button-secondary" onClick={() => void saveAlt(item)} disabled={savingAlt === item.id}>{savingAlt === item.id ? 'Saving…' : 'Save alt text'}</button></div>}</div></article>)}</div> : <div className="empty-state"><div className="empty-icon"><FileImage size={20} /></div><strong>{search ? 'No matching files' : 'Your media library is empty'}</strong><span>{search ? 'Try another filename.' : 'Upload an image or PDF to get started.'}</span><label className="button button-secondary upload-button">Choose files<input type="file" multiple onChange={upload} /></label></div>}
           <div className="table-pagination"><span>Showing {total ? (page - 1) * pageSize + 1 : 0}–{Math.min(page * pageSize, total)} of {total}</span><div><button disabled={page <= 1} onClick={() => setPage(value => value - 1)}>Previous</button><span>Page {page} of {pageCount}</span><button disabled={page >= pageCount} onClick={() => setPage(value => value + 1)}>Next</button></div></div>
-    </section></div>
+    </section><ConfirmDialog open={pendingDelete !== null} title="Delete media" message={pendingDelete ? `Delete ${pendingDelete.filename} permanently? Media files are not soft-deleted. If the file is used by any content, deletion will be blocked.` : ''} busy={deleting} error={pendingDelete ? actionError : ''} onCancel={() => setPendingDelete(null)} onConfirm={() => void remove()} /></div>
 }

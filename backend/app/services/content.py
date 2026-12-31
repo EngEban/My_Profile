@@ -363,6 +363,16 @@ def get_profile(db: Session) -> Profile | None:
     return db.query(Profile).order_by(Profile.id.asc()).first()
 
 
+PROFILE_DEFAULTS = {
+    "display_name": "Eban Tbail",
+    "display_name_ar": "إيبان طبيل",
+    "professional_title": "Software & AI Engineer",
+    "professional_title_ar": "مهندس برمجيات وذكاء اصطناعي",
+    "headline": "Intelligent systems, carefully crafted.",
+    "headline_ar": "أنظمة ذكية، مصنوعة بإتقان",
+}
+
+
 def get_or_create_profile(db: Session) -> Profile:
     """Fetch the singleton profile, creating it race-safely.
 
@@ -372,8 +382,18 @@ def get_or_create_profile(db: Session) -> Profile:
     """
     profile = get_profile(db)
     if profile is not None:
+        # Backfill identity blanks so admin, readiness and the public
+        # fallback tell one story instead of "empty CMS, full site".
+        changed = False
+        for field, value in PROFILE_DEFAULTS.items():
+            if not str(getattr(profile, field) or "").strip():
+                setattr(profile, field, value)
+                changed = True
+        if changed:
+            db.commit()
+            db.refresh(profile)
         return profile
-    profile = Profile()
+    profile = Profile(**PROFILE_DEFAULTS)
     db.add(profile)
     try:
         db.commit()
@@ -532,6 +552,10 @@ def serialize_public(row, db: Session, detail: bool = True,
                         item = {**item, "url": ""}
                 cleaned.append(item)
             data[key] = cleaned
+    if row.__tablename__ == "profiles":
+        for field, value in PROFILE_DEFAULTS.items():
+            if not str(data.get(field) or "").strip():
+                data[field] = value
     if not detail:
         data = {k: v for k, v in data.items() if k not in PUBLIC_LIST_OMIT}
     return data

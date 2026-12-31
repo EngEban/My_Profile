@@ -1,10 +1,9 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate, useParams } from 'react-router-dom'
-import { ArrowUpRight, Lock, Menu, X } from 'lucide-react'
+import { ArrowUpRight, Menu, X } from 'lucide-react'
 import { safeHref } from '../api/client'
 import type { NavigationResponse, ProfileResponse, SettingsResponse } from '../api/generated'
 import { queryKeys, useApiQuery } from '../api/query'
-import { useAuth } from '../auth/AuthContext'
 import { Language, SiteContext } from '../site/SiteContext'
 import NotFound from '../pages/NotFound'
 // Lazy: chat code/CSS load after the page, not in the initial bundle.
@@ -49,7 +48,6 @@ export default function PublicLayout() {
   const { lang } = useParams()
   const location = useLocation()
   const navigate = useNavigate()
-  const { admin, loading: authLoading } = useAuth()
   const routeLanguage: Language | null = lang === 'ar' || lang === 'en' ? lang : null
   // English is the default; Arabic only from the route or a saved visitor choice.
   const [storedLanguage, setStoredLanguage] = useState<Language>(() => localStorage.getItem('portfolio-language') === 'ar' ? 'ar' : 'en')
@@ -123,7 +121,7 @@ export default function PublicLayout() {
   const displayName = (isArabic ? (profile.display_name_ar || profile.display_name) : profile.display_name) || (isArabic ? 'إيبان طبيل' : 'Eban Tbail')
   const siteTitle = settings.general?.website_title || displayName
   const bio = isArabic ? profile.bio_ar : profile.bio
-  const showConnect = socials.length > 0 || Boolean(profile.email) || (!authLoading && Boolean(admin))
+  const showConnect = socials.length > 0 || Boolean(profile.email)
   if (lang && lang !== 'ar' && lang !== 'en') return <SiteContext.Provider value={{ language: 'en', setLanguage: changeLanguage, pathFor: (path: string) => `/en${path === '/' ? '' : path}`, siteTitle }}>
     <div className="public-site" dir="ltr"><main className="public-main" id="main-content"><NotFound /></main></div>
   </SiteContext.Provider>
@@ -141,7 +139,7 @@ export default function PublicLayout() {
       <main className="public-main" id="main-content" aria-busy={profileQuery.isFetching || settingsQuery.isFetching}>
         {(profileQuery.isError || settingsQuery.isError) && <div className="public-container"><div className="public-inline-error" role="alert"><span>{isArabic ? 'تعذر تحميل بعض بيانات الموقع؛ قد تظهر معلومات ناقصة.' : 'Some site information could not be loaded; details may be incomplete.'}</span><button type="button" onClick={() => { void profileQuery.refetch(); void settingsQuery.refetch() }}>{isArabic ? 'إعادة المحاولة' : 'Retry'}</button></div></div>}
         <Outlet /></main>
-      <footer className="public-footer"><div className="public-footer-inner"><div><Link to={pathFor('/')} className="public-brand footer-brand">{displayName}</Link>{bio && <p>{bio}</p>}</div><div className="footer-links"><span>{isArabic ? 'استكشف' : 'EXPLORE'}</span><Link to={pathFor('/projects')}>{isArabic ? 'المشاريع' : 'Projects'}</Link><Link to={pathFor('/research')}>{isArabic ? 'الأبحاث' : 'Research'}</Link><Link to={pathFor('/blog')}>{isArabic ? 'المدونة' : 'Blog'}</Link>{dynamicLinks.map(link => <Link key={link.to} to={pathFor(link.to)}>{link.label}</Link>)}</div>{showConnect && <div className="footer-links"><span>{isArabic ? 'تواصل' : 'CONNECT'}</span>{socials.slice(0, 4).map((social, index) => <a href={safeHref(social.url)} target="_blank" rel="noreferrer" key={index}>{social.label || social.platform || 'Social link'} <ArrowUpRight size={12} /></a>)}{profile.email && <a href={`mailto:${profile.email}`}>{profile.email} <ArrowUpRight size={12} /></a>}{!authLoading && admin && (<Link to="/admin" className="footer-admin-link" title={isArabic ? 'لوحة التحكم' : 'Admin dashboard'} aria-label={isArabic ? 'لوحة التحكم' : 'Admin dashboard'}><Lock size={12} /> {isArabic ? 'لوحة التحكم' : 'Admin'}</Link>)}</div>}</div><div className="footer-bottom"><span>© {new Date().getFullYear()} {displayName}</span>{settings.general?.footer_text && <span>{settings.general.footer_text}</span>}</div></footer>
+      <footer className="public-footer"><div className="public-footer-inner"><div><Link to={pathFor('/')} className="public-brand footer-brand">{displayName}</Link>{bio && <p>{bio}</p>}</div><div className="footer-links"><span>{isArabic ? 'استكشف' : 'EXPLORE'}</span><Link to={pathFor('/projects')}>{isArabic ? 'المشاريع' : 'Projects'}</Link><Link to={pathFor('/research')}>{isArabic ? 'الأبحاث' : 'Research'}</Link><Link to={pathFor('/blog')}>{isArabic ? 'المدونة' : 'Blog'}</Link>{dynamicLinks.map(link => <Link key={link.to} to={pathFor(link.to)}>{link.label}</Link>)}</div>{showConnect && <div className="footer-links"><span>{isArabic ? 'تواصل' : 'CONNECT'}</span>{socials.slice(0, 4).map((social, index) => <a href={safeHref(social.url)} target="_blank" rel="noreferrer" key={index}>{social.label || social.platform || 'Social link'} <ArrowUpRight size={12} /></a>)}{profile.email && <a href={`mailto:${profile.email}`}>{profile.email} <ArrowUpRight size={12} /></a>}</div>}</div><div className="footer-bottom"><span>© {new Date().getFullYear()} · {displayName}</span>{settings.general?.footer_text && <span>{settings.general.footer_text}</span>}</div></footer>
       <Suspense fallback={null}><AgentChat language={language} /></Suspense>
     </div>
   </SiteContext.Provider>

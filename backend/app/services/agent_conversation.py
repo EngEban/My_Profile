@@ -197,9 +197,12 @@ def _enforce_limits(db: Session, session: AgentSession, ip: str) -> int:
 
 def _record_visitor_message(db, session, command, text, lang):
     prior_state = dict(session.state or {})
-    if not (prior_state.get("intake_field") or prior_state.get("awaiting_confirmation")):
+    if (not (prior_state.get("intake_field") or prior_state.get("awaiting_confirmation"))
+            or svc.is_question(text) or svc.asks_commitment(text)):
         # Outside intake the visitor may switch language. During intake,
-        # emails, phone numbers, URLs and names must never switch it.
+        # emails, phone numbers, URLs and names must never switch it —
+        # but a genuine question in the other language is answered in
+        # that language (Arabic question -> Arabic answer).
         lang = svc.detect_language(text, session.language)
         session.language = lang
     visitor_msg = add_message(db, session, "visitor", text,
@@ -382,7 +385,7 @@ def _handle_confirmation(turn: _Turn) -> ConversationOutcome:
         # for a price/deadline/acceptance question.
         state = {"intake": turn.intake, "awaiting_confirmation": True}
         return ConversationOutcome(
-            reply=svc.commitment_reply(turn.lang) + "\n\n"
+            reply=svc.commitment_reply(turn.lang, turn.text) + "\n\n"
             + svc.summary_text(turn.intake, turn.lang), state=state)
     if svc.is_question(turn.text):
         prepared = agent_brain.prepare_answer(turn.db, turn.text, turn.lang, [])
@@ -408,7 +411,7 @@ def _handle_intake_field(turn: _Turn) -> ConversationOutcome:
     # the eventual lead is marked partial instead of trapping the visitor.
     if svc.asks_commitment(turn.text):
         return ConversationOutcome(
-            reply=svc.commitment_reply(turn.lang) + "\n\n"
+            reply=svc.commitment_reply(turn.lang, turn.text) + "\n\n"
             + svc.QUESTIONS[turn.lang][field_name],
             state={"intake": turn.intake, "intake_field": field_name,
                    "intake_attempts": dict(turn.state.get("intake_attempts") or {})})
@@ -446,7 +449,7 @@ def _handle_new_intake(turn: _Turn) -> ConversationOutcome:
     turn.intake["_intake_id"] = secrets.token_hex(16)
     turn.intake.setdefault("initial_message", turn.text[:500])
     first = svc.next_intake_field(turn.intake) or "description"
-    prefix = svc.commitment_reply(turn.lang) + "\n" if svc.asks_commitment(turn.text) else ""
+    prefix = svc.commitment_reply(turn.lang, turn.text) + "\n" if svc.asks_commitment(turn.text) else ""
     return ConversationOutcome(
         reply=prefix + svc.QUESTIONS[turn.lang][first],
         state={"intake": turn.intake, "intake_field": first})
