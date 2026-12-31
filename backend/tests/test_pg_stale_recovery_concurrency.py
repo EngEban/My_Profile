@@ -12,6 +12,7 @@ runs this module with PG_CONCURRENCY_REQUIRED=1, which turns a
 missing PostgreSQL DATABASE_URL into a hard failure instead of a
 silent skip.
 """
+import faulthandler
 import os
 import threading
 import time
@@ -283,6 +284,9 @@ def test_pg_two_recovery_workers_converge(pg, monkeypatch):
     thread_b = threading.Thread(target=worker_b, name="recovery-b")
     monitor = engine.connect().execution_options(
         isolation_level="AUTOCOMMIT")
+    # Watchdog: if anything here ever hangs in CI, dump all thread
+    # stacks to the log instead of dying silently at job timeout.
+    faulthandler.dump_traceback_later(90, repeat=True)
     try:
         worker_a.start()
         assert a_locked.wait(timeout=10), "worker A never took the row lock"
@@ -316,6 +320,7 @@ def test_pg_two_recovery_workers_converge(pg, monkeypatch):
         if thread_b.ident is not None:
             thread_b.join(timeout=15)
         monitor.close()
+        faulthandler.cancel_dump_traceback_later()
 
     assert not worker_a.is_alive() and not thread_b.is_alive()
     results = [outcomes.get("a"), outcomes.get("b")]
