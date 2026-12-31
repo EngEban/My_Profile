@@ -3,6 +3,7 @@ import { api } from '../api/client'
 import type { AgentLeadPageResponse, AgentLeadRecord, AgentMessageRecord, AgentSessionsResponse, AgentTranscriptResponse, AgentTransitionResponse } from '../api/generated'
 import { getData, queryKeys, useApiQuery } from '../api/query'
 import { KnowledgeTab, NotificationsTab, ProvidersTab, RevisionsTab, RulesTab } from './AgentControl'
+import ConfirmDialog from '../components/ConfirmDialog'
 
 type Lead = AgentLeadRecord
 type Msg = AgentMessageRecord
@@ -29,6 +30,7 @@ export default function AgentPage() {
   const [extraTranscript, setExtraTranscript] = useState<Msg[]>([])
   const [extraNextAfterId, setExtraNextAfterId] = useState<number | null>(null)
   const [extraHasMore, setExtraHasMore] = useState<boolean | null>(null)
+  const [pendingClose, setPendingClose] = useState<number | null>(null)
   const leadPageSize = 20
   const sessionPageSize = 100
   useEffect(() => {
@@ -37,8 +39,8 @@ export default function AgentPage() {
     return () => document.removeEventListener('visibilitychange', onVisibility)
   }, [])
 
-  const leadsQuery = useApiQuery<AgentLeadPageResponse>(queryKeys.agentLeads(leadPage), '/admin/agent/leads', { params: { page: leadPage, page_size: leadPageSize }, staleTime: 10_000, placeholderData: previous => previous, refetchInterval: () => document.visibilityState === 'visible' ? 8000 : false })
-  const sessionsQuery = useApiQuery<AgentSessionsResponse>(queryKeys.agentSessions(sessionPage), '/admin/agent/sessions', { params: { page: sessionPage, page_size: sessionPageSize }, staleTime: 10_000, placeholderData: previous => previous, refetchInterval: () => document.visibilityState === 'visible' ? 8000 : false })
+  const leadsQuery = useApiQuery<AgentLeadPageResponse>(queryKeys.agentLeads(leadPage), '/admin/agent/leads', { params: { page: leadPage, page_size: leadPageSize }, enabled: tab === 'decisions', staleTime: 10_000, placeholderData: previous => previous, refetchInterval: () => document.visibilityState === 'visible' ? 8000 : false })
+  const sessionsQuery = useApiQuery<AgentSessionsResponse>(queryKeys.agentSessions(sessionPage), '/admin/agent/sessions', { params: { page: sessionPage, page_size: sessionPageSize }, enabled: tab === 'decisions', staleTime: 10_000, placeholderData: previous => previous, refetchInterval: () => document.visibilityState === 'visible' ? 8000 : false })
   const transcriptQuery = useApiQuery<AgentTranscriptResponse>(queryKeys.agentTranscript(selected), selected ? `/admin/agent/sessions/${selected}/messages` : '/admin/agent/sessions/0/messages', { params: { limit: 100, mark_read: visible }, enabled: selected !== null && visible, staleTime: 5_000, refetchInterval: () => document.visibilityState === 'visible' ? 4000 : false })
   const leads = (leadsQuery.data?.items || []) as Lead[]
   const leadTotal = leadsQuery.data?.total || 0
@@ -84,12 +86,14 @@ export default function AgentPage() {
       await api.post<AgentTransitionResponse>(`/admin/agent/sessions/${sessionId}/release`)
       if (selected === sessionId) await openTranscript(sessionId)
     })
-  const close = (sessionId: number) => {
-    if (!window.confirm(`Close conversation #${sessionId}? The visitor will need to start a new chat.`)) return
-    return act('Close conversation', async () => {
+  const close = async () => {
+    if (pendingClose === null) return
+    const sessionId = pendingClose
+    await act('Close conversation', async () => {
       await api.post<AgentTransitionResponse>(`/admin/agent/sessions/${sessionId}/close`)
       if (selected === sessionId) await openTranscript(sessionId)
     })
+    setPendingClose(null)
   }
   const sendReply = (sessionId: number) => {
     const content = (drafts[sessionId] || '').trim()
@@ -115,9 +119,9 @@ export default function AgentPage() {
     {tab === 'notifications' && <NotificationsTab />}
     {tab === 'revisions' && <RevisionsTab />}
     {tab === 'decisions' && <>
-    {(error || leadsQuery.error || sessionsQuery.error) && <p role="alert">{error || 'Could not load agent data.'} <button type="button" onClick={() => void load()}>Retry</button></p>}
+    {(error || leadsQuery.error || sessionsQuery.error) && <p role="alert">{error || `Could not load agent data: ${(leadsQuery.error || sessionsQuery.error) instanceof Error ? (leadsQuery.error || sessionsQuery.error)?.message : 'request failed'}`} <button type="button" onClick={() => void load()}>Retry</button></p>}
     <h2>Leads ({leadTotal})</h2>
-    {leadsQuery.isPending ? <p className="muted" role="status">Loading leads…</p> : leads.length === 0 && <p className="muted">No leads yet.</p>}
+    {leadsQuery.isPending ? <p className="muted" role="status">Loading leads…</p> : !leadsQuery.isError && leads.length === 0 && <p className="muted">No leads yet — a lead appears after a visitor completes intake and confirms; every conversation is listed under Recent sessions below.</p>}
     {leads.map(lead => <article key={lead.id} className="agent-lead-card">
       <header><strong>{lead.name || 'Visitor'}</strong> · {lead.contact} · {lead.request_type}</header>
       <p>{lead.description}</p>
@@ -134,7 +138,7 @@ export default function AgentPage() {
     <div className="table-pagination"><span>Showing {leadTotal ? (leadPage - 1) * leadPageSize + 1 : 0}–{Math.min(leadPage * leadPageSize, leadTotal)} of {leadTotal}</span><div><button disabled={leadPage <= 1} onClick={() => setLeadPage(value => value - 1)}>Previous</button><span>Page {leadPage} of {Math.max(1, Math.ceil(leadTotal / leadPageSize))}</span><button disabled={leadPage >= Math.ceil(leadTotal / leadPageSize)} onClick={() => setLeadPage(value => value + 1)}>Next</button></div></div>
     <h2>Recent sessions</h2>
     {sessionsQuery.isPending && <p className="muted" role="status">Loading sessions…</p>}
-    {!sessionsQuery.isPending && sessions.length === 0 && <p className="muted">No sessions yet.</p>}
+    {!sessionsQuery.isPending && !sessionsQuery.isError && sessions.length === 0 && <p className="muted">No sessions yet.</p>}
     {sessions.map(s => <div key={s.id} className="agent-session-row">
       <span>#{s.id} · {s.language} · {s.mode}
         {(s.unread_count || 0) > 0 && <strong> · {s.unread_count} unread</strong>}
@@ -149,7 +153,7 @@ export default function AgentPage() {
         {s.mode === 'owner'
           ? <button type="button" onClick={() => void release(s.id)}>Release to agent</button>
           : <button type="button" onClick={() => void takeover(s.id)}>Take over</button>}
-        <button type="button" onClick={() => void close(s.id)}>Close</button>
+        <button type="button" onClick={() => setPendingClose(s.id)}>Close</button>
       </>}
     </div>)}
     <div className="table-pagination"><span>Showing {sessionTotal ? (sessionPage - 1) * sessionPageSize + 1 : 0}–{Math.min(sessionPage * sessionPageSize, sessionTotal)} of {sessionTotal}</span><div><button disabled={sessionPage <= 1} onClick={() => setSessionPage(value => value - 1)}>Previous</button><span>Page {sessionPage} of {Math.max(1, Math.ceil(sessionTotal / sessionPageSize))}</span><button disabled={sessionPage >= Math.ceil(sessionTotal / sessionPageSize)} onClick={() => setSessionPage(value => value + 1)}>Next</button></div></div>
@@ -161,5 +165,6 @@ export default function AgentPage() {
       {transcript.map(m => <p key={m.id}><strong>{m.role}:</strong> {m.content}</p>)}
       {transcriptHasMore && <button type="button" disabled={loadingMore} onClick={() => void loadMoreTranscript()}>{loadingMore ? 'Loading…' : 'Load more messages'}</button>}
     </section>}</>}
+    <ConfirmDialog open={pendingClose !== null} title="Close conversation" confirmLabel="Close conversation" message={pendingClose !== null ? `Close conversation #${pendingClose}? The visitor will need to start a new chat.` : ''} onCancel={() => setPendingClose(null)} onConfirm={() => void close()} />
   </div>
 }

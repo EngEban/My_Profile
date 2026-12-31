@@ -115,7 +115,23 @@ def might_want_intake(text: str) -> bool:
     return any(re.search(p, normalized) for p in _OFFER_TOPICS)
 
 
-def commitment_reply(lang: str) -> str:
+def commitment_reply(lang: str, text: str = "") -> str:
+    """Category-specific refusal; guardrail identical, wording varies
+    so price/deadline/acceptance questions don't get one repeated
+    template. ``text`` empty (sanitize path) keeps the generic form."""
+    normalized = normalize_text(text or "")
+    if re.search(r"(بكم|سعر|تكلفه|خصم|قديش|price|pricing|cost|fee|quote|discount|budget|cheaper|ببلاش|مجانا|free)", normalized):
+        return ("السعر بيحدده إيبان بنفسه بعد ما يراجع تفاصيل الطلب، وما بقدر أذكر أي رقم أو خصم باسمه. بستلم التفاصيل وهو بيرد عليك مباشرة."
+                if lang == "ar" else
+                "Eban sets the price himself after reviewing the request details, so I can't quote any figure or discount for him. I'll record the details and he'll reply to you directly.")
+    if re.search(r"(موعد|تسليم|مده|متي|وقت|بياخد|نهايه الاسبوع|deadline|how long|deliver|weekend|asap)", normalized):
+        return ("موعد التسليم بيقرره إيبان بعد مراجعة النطاق، وما بقدر ألتزم بأي تاريخ باسمه. بستلم طلبك وهو بيأكد الموعد بنفسه."
+                if lang == "ar" else
+                "Eban decides the delivery date after reviewing the scope, so I can't commit to any date for him. I'll record your request and he'll confirm timing himself.")
+    if re.search(r"(قبول|تقبل|بيقبل|accept|take (this|the|my|all|new))", normalized):
+        return ("قبول الطلب قرار إيبان وحده بعد ما يشوف التفاصيل، وما بقدر أضمن القبول مسبقًا. بستلم طلبك وهو بيرد عليك بالقرار."
+                if lang == "ar" else
+                "Accepting a request is Eban's decision alone once he sees the details, so I can't guarantee acceptance in advance. I'll record your request and he'll reply with his decision.")
     return ("ما بقدر أحدد سعر أو موعد أو قبول باسم إيبان. بستلم تفاصيل طلبك وهو بيراجعه وبيرد عليك بنفسه."
             if lang == "ar" else
             "I can't set a price, deadline, or acceptance on Eban's behalf. I'll record your request and he will review it and reply himself.")

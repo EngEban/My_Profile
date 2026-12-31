@@ -30,6 +30,7 @@ import '@fontsource/noto-sans-arabic/700.css'
 import '@fontsource/noto-sans-arabic/800.css'
 import './styles/index.css'
 import './styles/identity.css'
+import './styles/admin.css'
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

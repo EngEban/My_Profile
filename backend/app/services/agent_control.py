@@ -264,7 +264,8 @@ def list_providers(db: Session) -> dict:
     rows = (db.query(AgentProvider)
             .order_by(AgentProvider.priority.asc(), AgentProvider.id.asc()).all())
     return {"items": [provider_response(db, r) for r in rows],
-            "presets": [{"key": k, **v} for k, v in PROVIDER_PRESETS.items()]}
+            "presets": [{"key": k, **v} for k, v in PROVIDER_PRESETS.items()],
+            "secrets_configured": secret_box.secrets_configured()}
 
 
 def _apply_provider(provider: AgentProvider, payload) -> None:

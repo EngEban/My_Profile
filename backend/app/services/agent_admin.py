@@ -57,7 +57,6 @@ def list_sessions(db: Session, page: int = 1, page_size: int = 100) -> dict:
                       func.sum(unread_expr).over().label("total_unread"))
              .outerjoin(stats, stats.c.session_id == AgentSession.id)
              .outerjoin(AgentMessage, AgentMessage.id == stats.c.last_message_id)
-             .group_by(AgentSession.id, AgentMessage.id, stats.c.last_message_id)
              .order_by(func.coalesce(stats.c.last_message_id, 0).desc(), AgentSession.id.desc()))
     rows = query.offset((page - 1) * page_size).limit(page_size).all()
     items = [{"id": row.id, "language": row.language, "mode": row.mode,

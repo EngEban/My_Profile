@@ -5,6 +5,7 @@ import type {
   ProviderListResponse, ProviderResponse, TestResultResponse,
 } from '../api/generated'
 import { useApiQuery } from '../api/query'
+import ConfirmDialog from '../components/ConfirmDialog'
 
 type KnowledgeItem = Record<string, unknown>
 type Knowledge = {
@@ -155,7 +156,7 @@ export function RulesTab() {
   if (query.isPending || !draft) return <p role="status">Loading rules…</p>
   const num = (field: keyof AgentSettingsResponse, label: string, step = '1') =>
     <label className="field-block">{label}
-      <input type="number" step={step} value={Number(draft[field] ?? 0)}
+      <input type="number" lang="en" dir="ltr" inputMode="decimal" step={step} value={field === 'llm_temperature' ? Number(Number(draft[field] ?? 0).toFixed(2)) : Number(draft[field] ?? 0)}
         onChange={e => setDraft({ ...draft, [field]: Number(e.target.value) })} />
     </label>
   const save = async () => {
@@ -222,6 +223,7 @@ export function ProvidersTab() {
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   const [testing, setTesting] = useState<number | null>(null)
+  const [pendingDelete, setPendingDelete] = useState<ProviderResponse | null>(null)
   const presets = (query.data?.presets || []) as
     { key: string; label: string; base_url: string; model_hint: string }[]
   const items = query.data?.items || []
@@ -252,10 +254,11 @@ export function ProvidersTab() {
       await query.refetch()
     } catch (e) { setError(e instanceof Error ? e.message : 'Save failed') }
   }
-  const remove = async (provider: ProviderResponse) => {
-    if (!window.confirm(`Delete provider "${provider.name}"?`)) return
+  const remove = async () => {
+    if (!pendingDelete) return
     try {
-      await api.delete(`/admin/agent/control/providers/${provider.id}`)
+      await api.delete(`/admin/agent/control/providers/${pendingDelete.id}`)
+      setPendingDelete(null); setMessage('Provider deleted.')
       await query.refetch()
     } catch (e) { setError(e instanceof Error ? e.message : 'Delete failed') }
   }
@@ -285,6 +288,10 @@ export function ProvidersTab() {
 
   return <div>
     <Notice message={message} error={error} />
+    {query.data && !query.data.secrets_configured && <p role="alert" className="agent-control-error">
+      AGENT_SECRETS_KEY is not set (or is shorter than 32 characters) on the
+      server, so API keys cannot be stored from the dashboard yet. Set it in
+      the server environment first.</p>}
     <p className="muted">Providers are tried in priority order. On error, rate
       limit, or daily-cap exhaustion the next provider answers; if all fail,
       the deterministic approved-knowledge reply is used. Keys are stored
@@ -309,7 +316,7 @@ export function ProvidersTab() {
         onClick={() => void move(provider, -1)}>↑</button>
       <button type="button" aria-label={`Move ${provider.name} down`}
         onClick={() => void move(provider, 1)}>↓</button>
-      <button type="button" onClick={() => void remove(provider)}>Delete</button>
+      <button type="button" onClick={() => { setError(''); setPendingDelete(provider) }}>Delete</button>
     </article>)}
     <div className="agent-control-add">
       <span>Add provider:</span>
@@ -330,13 +337,14 @@ export function ProvidersTab() {
         <label className="field-block field-wide">
           API key {draft.has_api_key ? '(stored — leave empty to keep)' : ''}
           <input type="password" autoComplete="off" value={draft.api_key}
+            disabled={query.data ? !query.data.secrets_configured : false}
             placeholder={draft.has_api_key ? '••••••••' : 'Paste provider API key'}
             onChange={e => setDraft({ ...draft, api_key: e.target.value })} /></label>
         <label className="field-block">Priority (lower first)
-          <input type="number" value={draft.priority}
+          <input type="number" lang="en" dir="ltr" inputMode="decimal" value={draft.priority}
             onChange={e => setDraft({ ...draft, priority: Number(e.target.value) })} /></label>
         <label className="field-block">Daily call cap
-          <input type="number" value={draft.daily_cap}
+          <input type="number" lang="en" dir="ltr" inputMode="decimal" value={draft.daily_cap}
             onChange={e => setDraft({ ...draft, daily_cap: Number(e.target.value) })} /></label>
       </div>
       <label className="agent-control-check">
@@ -353,6 +361,10 @@ export function ProvidersTab() {
         </button>
       </div>
     </fieldset>}
+    <ConfirmDialog open={pendingDelete !== null} title="Delete provider"
+      message={pendingDelete ? `Delete provider "${pendingDelete.name}"?` : ''}
+      error={pendingDelete ? error : ''} onCancel={() => setPendingDelete(null)}
+      onConfirm={() => void remove()} />
   </div>
 }
 
@@ -395,9 +407,10 @@ export function NotificationsTab() {
     </label>
   return <div>
     <Notice message={message} error={error} />
-    {!draft.secrets_configured && <p role="alert" className="agent-control-error">
-      AGENT_SECRETS_KEY is not set on the server, so secrets cannot be stored
-      from the dashboard yet. Set it in the server environment first.</p>}
+    {query.data && !query.data.secrets_configured && <p role="alert" className="agent-control-error">
+      AGENT_SECRETS_KEY is not set (or is shorter than 32 characters) on the
+      server, so secrets cannot be stored from the dashboard yet. Set it in
+      the server environment first.</p>}
     {draft.env_fallback_active && <p className="muted">
       Environment SMTP settings are currently active as fallback.</p>}
     <fieldset className="agent-control-section">
@@ -413,7 +426,7 @@ export function NotificationsTab() {
       <div className="profile-form-grid">
         {field('smtp_host', 'SMTP host')}
         <label className="field-block">SMTP port
-          <input type="number" value={draft.smtp_port}
+          <input type="number" lang="en" dir="ltr" inputMode="decimal" value={draft.smtp_port}
             onChange={e => setDraft({ ...draft, smtp_port: Number(e.target.value) })} /></label>
         {field('smtp_username', 'SMTP username')}
         <label className="field-block">
@@ -455,12 +468,14 @@ export function RevisionsTab() {
     '/admin/agent/control/revisions', { params: { page, page_size: 20 } })
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
-  const restore = async (item: RevisionItem) => {
-    if (!window.confirm(`Restore ${item.section} from revision #${item.id}?`)) return
+  const [pending, setPending] = useState<RevisionItem | null>(null)
+  const restore = async () => {
+    if (!pending) return
+    const item = pending
     setError(''); setMessage('')
     try {
       await api.post(`/admin/agent/control/revisions/${item.id}/restore`)
-      setMessage(`Restored ${item.section} from revision #${item.id}.`)
+      setMessage(`Restored ${item.section} from revision #${item.id}.`); setPending(null)
       await query.refetch()
     } catch (e) { setError(e instanceof Error ? e.message : 'Restore failed') }
   }
@@ -477,9 +492,9 @@ export function RevisionsTab() {
       <p className="muted">No control changes recorded yet.</p>}
     {items.map(item => <article key={item.id} className="agent-lead-card">
       <header><strong>#{item.id} · {item.section}</strong>
-        {item.created_at ? ` · ${new Date(item.created_at).toLocaleString()}` : ''}</header>
+        {item.created_at ? ` · ${new Date(item.created_at).toLocaleString('en-GB')}` : ''}</header>
       {item.restorable &&
-        <button type="button" onClick={() => void restore(item)}>Restore this version</button>}
+        <button type="button" onClick={() => { setError(''); setPending(item) }}>Restore this version</button>}
     </article>)}
     <div className="table-pagination">
       <button type="button" disabled={page <= 1}
@@ -488,5 +503,9 @@ export function RevisionsTab() {
       <button type="button" disabled={page >= Math.ceil(total / 20)}
         onClick={() => setPage(value => value + 1)}>Next</button>
     </div>
+    <ConfirmDialog open={pending !== null} title="Restore revision" confirmLabel="Restore"
+      message={pending ? `Restore ${pending.section} from revision #${pending.id}?` : ''}
+      error={pending ? error : ''} onCancel={() => setPending(null)}
+      onConfirm={() => void restore()} />
   </div>
 }

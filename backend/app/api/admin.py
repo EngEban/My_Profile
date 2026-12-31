@@ -11,6 +11,8 @@ from app.db.session import get_db
 from app.models import (
     ActivityLog,
     AdminUser,
+    AgentLead,
+    AgentSession,
     Article,
     Certification,
     ContactMessage,
@@ -58,7 +60,6 @@ from app.services.content import (
     serialize_many,
     update_record,
 )
-from app.services.content import get_profile as _get_profile_row
 from app.services.content import restore_record as _restore_record
 from app.services.content import restore_revision as _restore_revision
 
@@ -141,11 +142,19 @@ def dashboard(db: Session = Depends(get_db)):
         "navigation_pages": _count(
             CustomPage, CustomPage.status == "published", CustomPage.show_in_navigation.is_(True)
         ),
+        "skills": _count(Skill),
+        "experience": _count(Experience),
+        "education": _count(Education),
+        "certifications": _count(Certification),
+        "archived_projects": _count(Project, Project.status == "archived"),
+        "archived_articles": _count(Article, Article.status == "archived"),
     }
+    counts["agent_leads"] = db.query(func.count(AgentLead.id)).scalar() or 0
+    counts["agent_sessions"] = db.query(func.count(AgentSession.id)).scalar() or 0
     activities = db.query(ActivityLog).order_by(ActivityLog.created_at.desc()).limit(8).all()
     recent_projects = not_deleted(db.query(Project), Project).order_by(desc(Project.created_at)).limit(5).all()
     recent_articles = not_deleted(db.query(Article), Article).order_by(desc(Article.created_at)).limit(5).all()
-    profile = _get_profile_row(db)
+    profile = get_or_create_profile(db)
     avatar_exists = bool(profile and profile.avatar_media_id and db.get(MediaAsset, profile.avatar_media_id))
     cv_exists = bool(profile and profile.cv_media_id and db.get(MediaAsset, profile.cv_media_id))
     published_case_study = published(db.query(Project), Project).filter(
@@ -157,7 +166,7 @@ def dashboard(db: Session = Depends(get_db)):
         isinstance(link, dict) and isinstance(link.get("url"), str) and link["url"].strip()
         for link in (profile.social_links or [])
     ))
-    has_contact = bool(profile and (profile.email or profile.phone or has_social_contact))
+    has_contact = bool(profile and (profile.email or has_social_contact))  # phone is never public
     seo_rows = []
     for _model in (Project, ResearchItem, Article, CustomPage):
         seo_rows += published(db.query(_model.seo_title, _model.seo_description), _model).all()
@@ -170,9 +179,9 @@ def dashboard(db: Session = Depends(get_db)):
         {"key": "bio", "label": "Write your professional introduction", "complete": bool(profile and (profile.bio.strip() or profile.bio_ar.strip() or profile.about.strip() or profile.about_ar.strip()))},
         {"key": "avatar", "label": "Upload a profile photo", "complete": avatar_exists},
         {"key": "cv", "label": "Upload your CV", "complete": cv_exists},
-        {"key": "contact", "label": "Add a contact method", "complete": has_contact},
+        {"key": "contact", "label": "Add a public contact method (email or social link)", "complete": has_contact},
         {"key": "case_study", "label": "Publish a project case study with cover, contribution and results", "complete": published_case_study},
-        {"key": "seo_metadata", "label": "Complete SEO title and description for all published content", "complete": seo_metadata_complete},
+        {"key": "seo_metadata", "label": f"Complete SEO title and description for published content ({sum(1 for t, d in seo_rows if (t or '').strip() and (d or '').strip())}/{len(seo_rows)})", "complete": seo_metadata_complete},
     ]
     completed_checks = sum(1 for item in profile_checks if item["complete"])
     profile_completion = {

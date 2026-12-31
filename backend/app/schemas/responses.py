@@ -156,6 +156,14 @@ class DashboardCounts(ContractModel):
     pages: int
     published_pages: int
     navigation_pages: int
+    skills: int = 0
+    experience: int = 0
+    education: int = 0
+    certifications: int = 0
+    archived_projects: int = 0
+    archived_articles: int = 0
+    agent_leads: int = 0
+    agent_sessions: int = 0
 
 
 class ProfileCheck(ContractModel):
