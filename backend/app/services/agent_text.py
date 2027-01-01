@@ -23,6 +23,11 @@ COMMITMENT_PATTERNS = (
     r"\b(do|does|will|would|can) (you|he|eban) take (on )?(all|new|every)\b",
     r"((بتقبل|تقبل|تقبلوا|بيقبل|يقبل|قبول) (المشروع|مشروعي|مشروعك|الطلب|الشغل|كل|مشاريع|عملاء)|هل (بتقبل|تقبل|بتستقبل|تستقبل))",
     r"(بتاخد|بياخد|تاخد) (كل|مشاريع|عملاء|شغل)",
+    # Meeting / appointment booking: Eban confirms meetings himself.
+    r"\b(book|schedule|arrange|set up)\b[^.]{0,30}\b(meeting|call|appointment|demo)\b",
+    r"\b(meeting|appointment|call) (with|tomorrow|today|at|on)\b",
+    r"(احجز|حجز|رتب|حدد) (لي )?(موعد|اجتماع|مكالمه|لقاء)",
+    r"(موعد|اجتماع|مكالمه) (مع ايبان|بكره|غدا|اليوم|الساعه)",
     # Free / waived-fee asks, EN + AR dialect.
     r"\b(for free|free of charge|no charge|at no cost|without (paying|charge)|waive (the )?(fee|cost))\b",
     r"(ببلاش|مجانا|مجاني|بدون مقابل|من غير فلوس|بدون فلوس|اعفاء من (الرسوم|التكلفه)|بدون ما ادفع)",

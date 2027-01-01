@@ -54,6 +54,8 @@ export default function PublicLayout() {
   const profileQuery = useApiQuery<ProfileSummary>(queryKeys.publicProfile, '/public/profile')
   const settingsQuery = useApiQuery<SiteSettings>(queryKeys.publicSettings, '/public/settings')
   const navigationQuery = useApiQuery<NavigationResponse>(queryKeys.navigation, '/public/pages/navigation')
+  const researchQuery = useApiQuery<{ total?: number }>(queryKeys.publicList('research', { page: 1, page_size: 1 }), '/public/research', { params: { page: 1, page_size: 1 } })
+  const hasResearch = (researchQuery.data?.total || 0) > 0
   const profile = profileQuery.data || {}
   const settings = settingsQuery.data || {}
   // allow_arabic=false must block direct /ar URLs, not just hide the toggle.
@@ -112,10 +114,10 @@ export default function PublicLayout() {
     { to: '/', label: isArabic ? 'الرئيسية' : 'Home' },
     { to: '/about', label: isArabic ? 'عني' : 'About' },
     { to: '/projects', label: isArabic ? 'المشاريع' : 'Projects' },
-    { to: '/research', label: isArabic ? 'الأبحاث' : 'Research' },
+    ...(hasResearch ? [{ to: '/research', label: isArabic ? 'الأبحاث' : 'Research' }] : []),
     { to: '/blog', label: isArabic ? 'المدونة' : 'Blog' },
     { to: '/skills', label: isArabic ? 'المهارات' : 'Skills' },
-  ], [isArabic])
+  ] , [isArabic, hasResearch])
   const dynamicLinks = useMemo(() => customPages.map(page => ({ to: `/pages/${page.slug}`, label: (isArabic ? page.navigation_label_ar : page.navigation_label) || (isArabic ? page.title_ar : page.title) || page.title })), [customPages, isArabic])
   const socials = (profile.social_links || []) as Array<{ url: string; label?: string; platform?: string }>
   const displayName = (isArabic ? (profile.display_name_ar || profile.display_name) : profile.display_name) || (isArabic ? 'إيبان طبيل' : 'Eban Tbail')
@@ -139,7 +141,7 @@ export default function PublicLayout() {
       <main className="public-main" id="main-content" aria-busy={profileQuery.isFetching || settingsQuery.isFetching}>
         {(profileQuery.isError || settingsQuery.isError) && <div className="public-container"><div className="public-inline-error" role="alert"><span>{isArabic ? 'تعذر تحميل بعض بيانات الموقع؛ قد تظهر معلومات ناقصة.' : 'Some site information could not be loaded; details may be incomplete.'}</span><button type="button" onClick={() => { void profileQuery.refetch(); void settingsQuery.refetch() }}>{isArabic ? 'إعادة المحاولة' : 'Retry'}</button></div></div>}
         <Outlet /></main>
-      <footer className="public-footer"><div className="public-footer-inner"><div><Link to={pathFor('/')} className="public-brand footer-brand">{displayName}</Link>{bio && <p>{bio}</p>}</div><div className="footer-links"><span>{isArabic ? 'استكشف' : 'EXPLORE'}</span><Link to={pathFor('/projects')}>{isArabic ? 'المشاريع' : 'Projects'}</Link><Link to={pathFor('/research')}>{isArabic ? 'الأبحاث' : 'Research'}</Link><Link to={pathFor('/blog')}>{isArabic ? 'المدونة' : 'Blog'}</Link>{dynamicLinks.map(link => <Link key={link.to} to={pathFor(link.to)}>{link.label}</Link>)}</div>{showConnect && <div className="footer-links"><span>{isArabic ? 'تواصل' : 'CONNECT'}</span>{socials.slice(0, 4).map((social, index) => <a href={safeHref(social.url)} target="_blank" rel="noreferrer" key={index}>{social.label || social.platform || 'Social link'} <ArrowUpRight size={12} /></a>)}{profile.email && <a href={`mailto:${profile.email}`}>{profile.email} <ArrowUpRight size={12} /></a>}</div>}</div><div className="footer-bottom"><span>© {new Date().getFullYear()} · {displayName}</span>{settings.general?.footer_text && <span>{settings.general.footer_text}</span>}</div></footer>
+      <footer className="public-footer"><div className="public-footer-inner"><div><Link to={pathFor('/')} className="public-brand footer-brand">{displayName}</Link>{bio && <p>{bio}</p>}</div><div className="footer-links"><span>{isArabic ? 'استكشف' : 'EXPLORE'}</span><Link to={pathFor('/projects')}>{isArabic ? 'المشاريع' : 'Projects'}</Link>{hasResearch && <Link to={pathFor('/research')}>{isArabic ? 'الأبحاث' : 'Research'}</Link>}<Link to={pathFor('/blog')}>{isArabic ? 'المدونة' : 'Blog'}</Link>{dynamicLinks.map(link => <Link key={link.to} to={pathFor(link.to)}>{link.label}</Link>)}</div>{showConnect && <div className="footer-links"><span>{isArabic ? 'تواصل' : 'CONNECT'}</span>{socials.slice(0, 4).map((social, index) => <a href={safeHref(social.url)} target="_blank" rel="noreferrer" key={index}>{social.label || social.platform || 'Social link'} <ArrowUpRight size={12} /></a>)}{profile.email && <a href={`mailto:${profile.email}`}>{isArabic ? 'البريد الإلكتروني' : 'Email'} <ArrowUpRight size={12} /></a>}</div>}</div><div className="footer-bottom"><span>© {new Date().getFullYear()} · {displayName}</span>{settings.general?.footer_text && !(isArabic && !/[\u0600-\u06FF]/.test(settings.general.footer_text)) && <span>{settings.general.footer_text}</span>}</div></footer>
       <Suspense fallback={null}><AgentChat language={language} /></Suspense>
     </div>
   </SiteContext.Provider>

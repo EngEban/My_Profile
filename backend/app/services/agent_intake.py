@@ -124,6 +124,10 @@ def commitment_reply(lang: str, text: str = "") -> str:
         return ("السعر بيحدده إيبان بنفسه بعد ما يراجع تفاصيل الطلب، وما بقدر أذكر أي رقم أو خصم باسمه. بستلم التفاصيل وهو بيرد عليك مباشرة."
                 if lang == "ar" else
                 "Eban sets the price himself after reviewing the request details, so I can't quote any figure or discount for him. I'll record the details and he'll reply to you directly.")
+    if re.search(r"(book|schedule|arrange|meeting|appointment|احجز|حجز|اجتماع|مكالمه|لقاء)", normalized):
+        return ("حجز المواعيد والاجتماعات بيأكده إيبان بنفسه، وما بقدر أحدد موعد باسمه. بستلم طلبك وبيانات التواصل وهو بيرد عليك بالموعد المناسب."
+                if lang == "ar" else
+                "Eban confirms meetings and appointments himself, so I can't book a time on his behalf. I'll record your request and contact details, and he'll reply with a suitable time.")
     if re.search(r"(موعد|تسليم|مده|متي|وقت|بياخد|نهايه الاسبوع|deadline|how long|deliver|weekend|asap)", normalized):
         return ("موعد التسليم بيقرره إيبان بعد مراجعة النطاق، وما بقدر ألتزم بأي تاريخ باسمه. بستلم طلبك وهو بيأكد الموعد بنفسه."
                 if lang == "ar" else

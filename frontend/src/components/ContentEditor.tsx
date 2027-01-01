@@ -19,12 +19,31 @@ type Props = {
   saving: boolean
 }
 
+function initialForm(fields: FieldDefinition[], initial?: Record<string, unknown>): FormState {
+  const defaults: FormState = {}
+  fields.forEach(field => {
+    if (field.type === 'checkbox') defaults[field.name] = false
+    else if (field.type === 'number') defaults[field.name] = field.name === 'reading_time' ? 1 : ''
+    else if (field.type === 'media-multiple') defaults[field.name] = []
+    else if (field.type === 'json' || field.type === 'tags') defaults[field.name] = field.type === 'json' ? '[]' : ''
+    else if (field.type === 'select') defaults[field.name] = field.options?.[0] || ''
+    else defaults[field.name] = ''
+    const existing = initial?.[field.name]
+    if (existing === undefined || existing === null) return
+    if (field.type === 'tags' && Array.isArray(existing)) defaults[field.name] = existing.map(value => String(value)).join(', ')
+    else if (field.type === 'json') defaults[field.name] = typeof existing === 'string' ? existing : JSON.stringify(existing, null, 2)
+    else if (field.type === 'media-multiple' && Array.isArray(existing)) defaults[field.name] = existing.map(Number).filter(Number.isFinite)
+    else if (typeof existing === 'string' || typeof existing === 'number' || typeof existing === 'boolean') defaults[field.name] = existing
+  })
+  return defaults
+}
+
 function toText(value: FormValue | undefined): string {
   return typeof value === 'string' || typeof value === 'number' ? String(value) : ''
 }
 
 export default function ContentEditor({ title, fields, initial, onClose, onSave, saving }: Props) {
-  const [form, setForm] = useState<FormState>({})
+  const [form, setForm] = useState<FormState>(() => initialForm(fields, initial))
   const mediaQuery = useApiQuery<MediaPageResponse>(queryKeys.admin('media', { page_size: 200 }), '/admin/media', { params: { page_size: 200 }, staleTime: 15_000 })
   const media = mediaQuery.data?.items || []
   const [preview, setPreview] = useState<Record<string, boolean>>({})
@@ -47,30 +66,7 @@ export default function ContentEditor({ title, fields, initial, onClose, onSave,
   useModalFocus(editorRef, true, requestClose)
   useModalFocus(previewRef, fullPreview, () => setFullPreview(false))
 
-  useEffect(() => {
-    const defaults: FormState = {}
-    fields.forEach(field => {
-      if (field.type === 'checkbox') defaults[field.name] = false
-      else if (field.type === 'number') defaults[field.name] = field.name === 'reading_time' ? 1 : ''
-      else if (field.type === 'media-multiple') defaults[field.name] = []
-      else if (field.type === 'json' || field.type === 'tags') defaults[field.name] = field.type === 'json' ? '[]' : ''
-      else if (field.type === 'select') defaults[field.name] = field.options?.[0] || ''
-      else defaults[field.name] = ''
-
-      const existing = initial?.[field.name]
-      if (existing === undefined || existing === null) return
-      if (field.type === 'tags' && Array.isArray(existing)) {
-        defaults[field.name] = existing.map(value => String(value)).join(', ')
-      } else if (field.type === 'json') {
-        defaults[field.name] = typeof existing === 'string' ? existing : JSON.stringify(existing, null, 2)
-      } else if (field.type === 'media-multiple' && Array.isArray(existing)) {
-        defaults[field.name] = existing.map(Number).filter(Number.isFinite)
-      } else if (typeof existing === 'string' || typeof existing === 'number' || typeof existing === 'boolean') {
-        defaults[field.name] = existing
-      }
-    })
-    setForm(defaults); initialSnapshot.current = JSON.stringify(defaults)
-  }, [fields, initial])
+  useEffect(() => { initialSnapshot.current = JSON.stringify(initialForm(fields, initial)) }, [])
 
   const update = (key: string, value: FormValue) => { setForm(current => ({ ...current, [key]: value })); setFieldErrors(current => ({ ...current, [key]: '' })) }
   const previewText = (key: string, fallbackKey?: string) => {
@@ -156,7 +152,7 @@ export default function ContentEditor({ title, fields, initial, onClose, onSave,
             {field.type === 'markdown' && <div className="editor-tools"><span><FileText size={13} /> Markdown supported</span><button type="button" onClick={() => setPreview(current => ({ ...current, [field.name]: !current[field.name] }))}>{preview[field.name] ? <><EyeOff size={13} /> Edit</> : <><Eye size={13} /> Preview</>}</button></div>}
             {preview[field.name] ? <div className="markdown-preview public-site identity-preview"><Markdown>{textValue || '*Nothing to preview yet.*'}</Markdown></div> : <textarea id={`field-${field.name}`} dir={field.name.endsWith('_ar') ? 'rtl' : undefined} lang={field.name.endsWith('_ar') ? 'ar' : undefined} rows={field.type === 'markdown' ? 8 : 3} value={textValue} onChange={event => update(field.name, event.target.value)} placeholder={field.placeholder || (field.type === 'markdown' ? 'Write using Markdown…' : '')} />}
           </> : field.type === 'select' ? <select id={`field-${field.name}`} value={textValue} onChange={event => update(field.name, event.target.value)}><option value="">Select…</option>{field.options?.map(option => <option key={option} value={option}>{option}</option>)}</select>
-            : field.type === 'media' ? <div className="media-select-wrap"><select id={`field-${field.name}`} value={textValue} onChange={event => update(field.name, event.target.value)}><option value="">No media selected</option>{media.filter(item => field.name === 'pdf_media_id' ? item.mime_type === 'application/pdf' : item.mime_type.startsWith('image/')).map(item => <option value={item.id} key={item.id}>{item.filename} (#{item.id})</option>)}</select><a href="/admin/media" target="_blank" rel="noreferrer" className="media-add-link"><ImagePlus size={14} /> Upload media</a></div>
+            : field.type === 'media' ? <div className="media-select-wrap"><select id={`field-${field.name}`} value={textValue} onChange={event => update(field.name, event.target.value)}><option value="">No media selected</option>{media.filter(item => field.name === 'pdf_media_id' ? item.mime_type === 'application/pdf' : field.name === 'video_media_id' ? item.mime_type.startsWith('video/') : item.mime_type.startsWith('image/')).map(item => <option value={item.id} key={item.id}>{item.filename} (#{item.id})</option>)}</select><a href="/admin/media" target="_blank" rel="noreferrer" className="media-add-link"><ImagePlus size={14} /> Upload media</a></div>
               : field.type === 'media-multiple' ? <div className="media-multi-picker">{media.filter(item => item.mime_type.startsWith('image/')).length ? media.filter(item => item.mime_type.startsWith('image/')).map(item => {
                 const selectedIds: number[] = Array.isArray(value) ? value as number[] : []
                 const selected = selectedIds.includes(item.id)

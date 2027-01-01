@@ -96,8 +96,62 @@ def _sanitize_image(content: bytes, ext: str):
 ALLOWED = {
     ".jpg": {"image/jpeg"}, ".jpeg": {"image/jpeg"}, ".png": {"image/png"},
     ".webp": {"image/webp"}, ".gif": {"image/gif"}, ".pdf": {"application/pdf"},
+    ".mp4": {"video/mp4"}, ".webm": {"video/webm"},
 }
+VIDEO_EXTENSIONS = {".mp4", ".webm"}
 
+
+def _video_signature_ok(ext: str, head: bytes) -> bool:
+    if ext == ".mp4":
+        return len(head) >= 12 and head[4:8] == b"ftyp"
+    if ext == ".webm":
+        return head.startswith(b"\x1a\x45\xdf\xa3")  # EBML header
+    return False
+
+
+
+def _store_video(file, db, original, ext, mime, stored):
+    """Stream a video to disk in chunks (never whole-file in memory),
+    validating magic bytes from the first chunk and the size cap."""
+    limit = settings.max_video_upload_size_mb * 1024 * 1024
+    target = settings.upload_path / stored
+    total = 0
+    try:
+        with target.open("wb") as out:
+            first = True
+            while True:
+                chunk = file.file.read(1024 * 1024)
+                if not chunk:
+                    break
+                if first:
+                    if not _video_signature_ok(ext, chunk):
+                        raise HTTPException(status_code=415, detail="The file contents do not match the selected file type")
+                    first = False
+                total += len(chunk)
+                if total > limit:
+                    raise HTTPException(status_code=413, detail=f"Video size exceeds {settings.max_video_upload_size_mb} MB")
+                out.write(chunk)
+    except HTTPException:
+        target.unlink(missing_ok=True)
+        raise
+    except OSError as exc:
+        target.unlink(missing_ok=True)
+        raise HTTPException(status_code=500, detail="Could not store the uploaded file") from exc
+    if total == 0:
+        target.unlink(missing_ok=True)
+        raise HTTPException(status_code=400, detail="The uploaded file is empty")
+    media = MediaAsset(filename=original[:255], stored_name=stored, url=f"/uploads/{stored}", mime_type=mime,
+                       size_bytes=total, width=None, height=None, variants=[])
+    db.add(media)
+    log_activity(db, "uploaded", "media", None, f"Uploaded media: {original}")
+    try:
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        target.unlink(missing_ok=True)
+        raise HTTPException(status_code=500, detail="Could not store the uploaded file") from exc
+    db.refresh(media)
+    return serialize(media, db, False)
 
 @router.post("/upload", response_model=MediaRecordResponse, response_model_exclude_unset=True)
 def upload_media(file: UploadFile = File(...), db: Session = Depends(get_db), admin: AdminUser = Depends(get_current_admin)):
@@ -105,13 +159,15 @@ def upload_media(file: UploadFile = File(...), db: Session = Depends(get_db), ad
     ext = Path(original).suffix.lower()
     mime = (file.content_type or "").lower()
     if ext not in ALLOWED or mime not in ALLOWED[ext]:
-        raise HTTPException(status_code=415, detail="Only JPG, PNG, WEBP, GIF and PDF files are allowed")
+        raise HTTPException(status_code=415, detail="Only JPG, PNG, WEBP, GIF, PDF, MP4 and WebM files are allowed")
+    stored = f"{uuid4().hex}{ext}"
+    if ext in VIDEO_EXTENSIONS:
+        return _store_video(file, db, original, ext, mime, stored)
     content = file.file.read(settings.max_upload_size_mb * 1024 * 1024 + 1)
     if not content:
         raise HTTPException(status_code=400, detail="The uploaded file is empty")
     if len(content) > settings.max_upload_size_mb * 1024 * 1024:
         raise HTTPException(status_code=413, detail=f"File size exceeds {settings.max_upload_size_mb} MB")
-    stored = f"{uuid4().hex}{ext}"
     signatures = {
         ".jpg": content.startswith(b"\xff\xd8\xff"),
         ".jpeg": content.startswith(b"\xff\xd8\xff"),
@@ -177,9 +233,9 @@ def delete_media(media_id: int, db: Session = Depends(get_db)):
     references = [
         int(gallery_references),
         db.query(Profile).filter((Profile.avatar_media_id == media_id) | (Profile.cv_media_id == media_id)).count(),
-        db.query(Project).filter(Project.cover_media_id == media_id).count(),
+        db.query(Project).filter((Project.cover_media_id == media_id) | (Project.video_media_id == media_id)).count(),
         db.query(ResearchItem).filter((ResearchItem.cover_media_id == media_id) | (ResearchItem.pdf_media_id == media_id)).count(),
-        db.query(Article).filter((Article.cover_media_id == media_id) | (Article.social_image_media_id == media_id)).count(),
+        db.query(Article).filter((Article.cover_media_id == media_id) | (Article.social_image_media_id == media_id) | (Article.pdf_media_id == media_id)).count(),
         db.query(CustomPage).filter(CustomPage.social_image_media_id == media_id).count(),
         sum(1 for page in db.query(CustomPage.blocks).all() for block in (page[0] or []) if isinstance(block, dict) and str(block.get("media_id")) == str(media_id)),
     ]

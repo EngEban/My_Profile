@@ -6,6 +6,7 @@ Provider completion stays here so existing monkeypatch points
 """
 import json
 import logging
+import re
 import time
 import urllib.error
 import urllib.request
@@ -120,6 +121,48 @@ def _provider_reply(messages: list[dict], tools: list[dict] | None = None,
     return content or None
 
 
+def _is_arabic_text(text: str) -> bool:
+    return bool(re.search(r"[\u0600-\u06FF]", text or ""))
+
+
+def compose_fallback(chunks: list[dict], lang: str) -> str | None:
+    """One coherent reply in the visitor's language, composed from the
+    relevant knowledge — never a raw bilingual excerpt dump. Sentences
+    are de-duplicated and language-filtered; source titles are dropped."""
+    if not chunks:
+        return None
+    if chunks[0]["source"].startswith("persona:faq"):
+        return chunks[0]["text"]
+    matching = [c for c in chunks
+                if _is_arabic_text(c["text"]) == (lang == "ar")]
+    pool = matching or chunks[:1]
+    sentences: list[str] = []
+    seen: set[str] = set()
+    for chunk in pool:
+        for raw in re.split(r"(?<=[.!؟?])\s+", chunk["text"].strip()):
+            sentence = raw.strip(" \n\t•-")
+            key = sentence.casefold()
+            if len(sentence) < 15 or key in seen:
+                continue
+            if _is_arabic_text(sentence) != (lang == "ar"):
+                continue
+            seen.add(key)
+            sentences.append(sentence if sentence[-1] in ".!؟?" else sentence + ".")
+            if len(sentences) >= 3:
+                break
+        if len(sentences) >= 3:
+            break
+    if not sentences:
+        return None
+    body = " ".join(sentences)
+    if lang == "ar":
+        return (body + "\nإذا عندك هدف أو مشروع معين ببالك، احكيلي عنه وبجهز طلبك "
+                "لإيبان، والقرار النهائي عنده.")
+    return (body + "\nIf you have a specific goal or project in mind, tell me "
+            "about it and I'll prepare your request for Eban; he makes the "
+            "final decision.")
+
+
 def prepare_answer(db, text: str, lang: str, history: list[dict] | None = None) -> dict:
     """Retrieve and build everything the provider needs, while DB is open.
 
@@ -149,18 +192,7 @@ def prepare_answer(db, text: str, lang: str, history: list[dict] | None = None) 
             if content and not is_forbidden(content):
                 messages.append({"role": role, "content": content})
         messages.append({"role": "user", "content": text[:2000]})
-    fallback = None
-    if chunks:
-        top = chunks[0]
-        if top["source"].startswith("persona:faq"):
-            fallback = top["text"]
-        else:
-            lines = [f"• {c['title']} — {c['text']}" if c["title"] else f"• {c['text']}" for c in chunks[:3]]
-            head = "من المعلومات المعتمدة عندي:" if lang == "ar" else "From my approved information:"
-            tail = ("\nإذا بدك، بحكيلي هدفك وبجهز طلبك لإيبان، والقرار النهائي عنده."
-                    if lang == "ar" else
-                    "\nIf you'd like, tell me your goal and I'll prepare your request for Eban; he makes the final decision.")
-            fallback = head + "\n" + "\n".join(lines) + tail
+    fallback = compose_fallback(chunks, lang)
     if fallback:
         # Deterministic replies get the same commitment check as provider
         # output: a price/deadline inside a published excerpt or FAQ must

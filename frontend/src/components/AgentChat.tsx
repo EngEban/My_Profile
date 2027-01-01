@@ -294,7 +294,7 @@ export default function AgentChat({ language }: { language: 'ar' | 'en' }) {
           : ' With the language model enabled, your messages are processed by a third-party provider.')}</p>
       <div className="agent-live" aria-live="polite" role="status">{liveMessage}</div>
       <div className="agent-log" ref={logRef} onScroll={event => { const el = event.currentTarget; nearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80 }}>
-        {messages.map((m, i) => <div key={m.id ?? `local-${i}`} className={`agent-msg ${m.role}`}>
+        {messages.map((m, i) => <div key={m.id ?? `local-${i}`} className={`agent-msg ${m.role}`} dir="auto" style={{ unicodeBidi: 'plaintext', textAlign: 'start' }}>
           <span>{m.content}</span>
           {m.role !== 'visitor' && <button type="button" className="agent-speak" onClick={() => speak(m.content)}
             aria-label={ar ? 'تشغيل صوتي' : 'Play voice'}><Volume2 size={13} /></button>}
