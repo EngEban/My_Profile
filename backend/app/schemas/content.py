@@ -25,6 +25,22 @@ def validate_safe_url(value: str) -> str:
         raise ValueError("URL must include a host")
     return value
 
+VIDEO_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be",
+               "youtube-nocookie.com", "www.youtube-nocookie.com",
+               "vimeo.com", "www.vimeo.com", "player.vimeo.com"}
+
+def validate_video_url(value: str) -> str:
+    """Project videos are embeds only: YouTube/Vimeo https URLs, no uploads."""
+    value = (value or "").strip()
+    if not value:
+        return value
+    if len(value) > 600 or any(ord(ch) < 32 for ch in value):
+        raise ValueError("Video URL must be at most 600 characters")
+    parsed = urlparse(value)
+    if parsed.scheme.lower() != "https" or (parsed.hostname or "").lower() not in VIDEO_HOSTS:
+        raise ValueError("Video URL must be an https YouTube or Vimeo link")
+    return value
+
 def _validate_date(value: str, max_length: int = 30) -> str:
     value = (value or "").strip()
     if not value:
@@ -60,6 +76,8 @@ class InputBase(BaseModel):
 
     @model_validator(mode="after")
     def _validate_urls_and_dates(self):
+        if hasattr(self, "video_url"):
+            self.video_url = validate_video_url(self.video_url or "")
         for name in ("documentation_url", "github_url", "live_url", "paper_url", "credential_url"):
             if hasattr(self, name):
                 setattr(self, name, validate_safe_url(getattr(self, name) or ""))
@@ -117,6 +135,7 @@ class ProjectInput(InputBase):
     results: str = ""
     results_ar: str = ""
     documentation_url: str = Field(default="", max_length=600)
+    video_url: str = Field(default="", max_length=600)
     features: list[str] = Field(default_factory=list)
     technologies: list[str] = Field(default_factory=list)
     tags: list[str] = Field(default_factory=list)
@@ -130,6 +149,7 @@ class ProjectInput(InputBase):
     is_featured: bool = False
     sort_order: int = 0
     cover_media_id: int | None = None
+    video_media_id: int | None = None
     media_ids: list[int] = Field(default_factory=list)
     seo_title: str = Field(default="", max_length=255)
     seo_description: str = Field(default="", max_length=500)
@@ -177,6 +197,7 @@ class ArticleInput(InputBase):
     status: str = Field(default="draft", max_length=20)
     is_featured: bool = False
     published_at: str = Field(default="", max_length=40)
+    pdf_media_id: int | None = None
     cover_media_id: int | None = None
     seo_title: str = Field(default="", max_length=255)
     seo_description: str = Field(default="", max_length=500)

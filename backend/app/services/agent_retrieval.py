@@ -164,7 +164,18 @@ def rank_chunks(chunks: list[dict], text: str, limit: int | None = None) -> list
         from app.services.agent_control import snapshot
         snap = snapshot()
         effective = snap["retrieval_limit"] if snap else settings.agent_retrieval_limit
-    return [chunk for _, chunk in scored[:effective]]
+    ranked = [chunk for _, chunk in scored]
+    # Same source/title in both languages (e.g. a bilingual page chunk)
+    # must not repeat in one reply; keep the first, language-matching one.
+    seen_titles: set[tuple[str, str]] = set()
+    deduped = []
+    for chunk in ranked:
+        title_key = (chunk["source"], (chunk["title"] or "").strip().casefold())
+        if title_key[1] and title_key in seen_titles:
+            continue
+        seen_titles.add(title_key)
+        deduped.append(chunk)
+    return deduped[:effective]
 
 
 def all_chunks(db, lang: str) -> list[dict]:

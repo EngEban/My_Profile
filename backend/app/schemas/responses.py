@@ -71,6 +71,7 @@ class ContentRecordResponse(ContractModel):
     cover_media_width: int | None = None
     cover_media_height: int | None = None
     gallery_media: list[GalleryMedia] = []
+    video_media: str | None = None
     technologies: list[str] = []
     tags: list[str] = []
     created_at: str | None = None

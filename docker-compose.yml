@@ -55,6 +55,7 @@ services:
       PUBLIC_SITE_URL: ${PUBLIC_SITE_URL:?Set PUBLIC_SITE_URL in the root .env file}
       UPLOAD_DIR: ${UPLOAD_DIR:-/app/uploads}
       MAX_UPLOAD_SIZE_MB: ${MAX_UPLOAD_SIZE_MB:-12}
+      MAX_VIDEO_UPLOAD_SIZE_MB: ${MAX_VIDEO_UPLOAD_SIZE_MB:-100}
       # Only the fixed frontend/nginx container may supply forwarded client IPs.
       TRUSTED_PROXY_IPS: ${TRUSTED_PROXY_IPS:-172.31.254.10}
       CONTACT_RETENTION_DAYS: ${CONTACT_RETENTION_DAYS:-365}

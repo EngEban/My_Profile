@@ -29,6 +29,8 @@ export default function ResourcePage({ resource }: { resource: string }) {
   const pageSize = 20
   const [debouncedSearch, setDebouncedSearch] = useState('')
   useEffect(() => { const timer = setTimeout(() => setDebouncedSearch(search), search ? 300 : 0); return () => clearTimeout(timer) }, [search])
+  useEffect(() => { setNotice(''); setError('') }, [resource])
+  useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(''), 6000); return () => clearTimeout(timer) }, [notice])
   const params = { page, page_size: pageSize, search: debouncedSearch || undefined, status: status && ['projects', 'research', 'articles'].includes(resource) ? status : undefined, category: category || undefined, deleted: deleted || undefined }
   const resourceQuery = useApiQuery<AdminPageResponse>(queryKeys.admin(endpoint, params), `/admin/${endpoint}`, { params, staleTime: 15_000, placeholderData: previous => previous })
   const items = (resourceQuery.data?.items || []) as ContentItem[]
@@ -79,6 +81,7 @@ export default function ResourcePage({ resource }: { resource: string }) {
             {column.key === 'status' && typeof value === 'string' ? <span className={`status-pill ${value}`}>{value}</span>
               : typeof value === 'boolean' ? value ? <span className="boolean-yes"><Check size={13} /> Yes</span> : <span className="muted-cell">No</span>
               : column.key === 'proficiency' && typeof value === 'number' ? `${value}%`
+              : (column.key === 'published_at' || column.key === 'publication_date') && typeof value === 'string' && value ? new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: value.includes('T') ? 'short' : undefined })
               : <span className={isPrimary ? 'table-primary-text' : ''}>{typeof value === 'string' || typeof value === 'number' ? value : '—'}</span>}
           </td>
         })}<td><div className="row-actions">{deleted

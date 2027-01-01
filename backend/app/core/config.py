@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8080"
     upload_dir: str = "./uploads"
     max_upload_size_mb: int = 12
+    max_video_upload_size_mb: int = 100
     admin_email: str | None = None
     admin_password: str | None = None
     public_site_url: str = "http://localhost:8080"
@@ -156,7 +157,7 @@ class Settings(BaseSettings):
             raise ValueError("AGENT_LLM_TIMEOUT_SECONDS must be between 1 and 12")
         return value
 
-    @field_validator("max_upload_size_mb", "contact_retention_days", "activity_retention_days", "deleted_message_retention_days",
+    @field_validator("max_upload_size_mb", "max_video_upload_size_mb", "contact_retention_days", "activity_retention_days", "deleted_message_retention_days",
                      "retention_poll_seconds", "rate_limit_retention_days", "outbox_retention_days",
                      "content_revision_retention_days", "content_revision_max_per_entity",
                      "agent_llm_usage_retention_days", "smtp_port",

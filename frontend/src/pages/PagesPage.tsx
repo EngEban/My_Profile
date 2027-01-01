@@ -152,7 +152,7 @@ export default function PagesPage() {
     const next: CustomPageBlock = { id: createId(), type }
     if (type === 'heading') next.level = 2
     if (type === 'image') next.media_id = null
-    updateForm('blocks', [...form.blocks, next])
+    setForm(current => ({ ...current, blocks: [...current.blocks, next] }))
   }
   const updateBlock = (index: number, block: CustomPageBlock) => updateForm('blocks', form.blocks.map((item, itemIndex) => itemIndex === index ? block : item))
   const moveBlock = (index: number, offset: number) => {

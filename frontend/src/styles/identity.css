@@ -322,3 +322,16 @@
 .public-site .public-page-heading{margin-bottom:32px}
 .public-site input,.public-site textarea,.public-site select{scroll-margin-top:110px}
 .public-site .footer-bottom{gap:16px;flex-wrap:wrap}
+
+.detail-video { aspect-ratio: 16 / 9; margin: 0 0 2rem; border: 1px solid rgba(200,135,90,.35); }
+.detail-video iframe { width: 100%; height: 100%; border: 0; display: block; }
+.tech-more { direction: ltr; }
+
+/* QA 2027-01-01: dark case-study note + footer RTL overflow guard */
+.public-site .case-study-footer{ background: var(--s); border: 1px solid var(--ln); border-inline-start: 2px solid var(--cu); padding: 16px 18px; border-radius: 0; }
+.public-site .public-footer{ overflow-x: clip; }
+.public-site .public-footer-inner{ grid-template-columns: minmax(0,1.8fr) minmax(0,.75fr) minmax(0,.95fr); }
+.public-site .public-footer-inner > div{ min-width: 0; }
+.public-site .public-footer-inner p, .public-site .footer-bottom span{ overflow-wrap: anywhere; }
+@media (max-width: 960px){ .public-site .public-footer-inner{ grid-template-columns: minmax(0,1fr) minmax(0,1fr); } }
+@media (max-width: 560px){ .public-site .public-footer-inner{ grid-template-columns: minmax(0,1fr); } }

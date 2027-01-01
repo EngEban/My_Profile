@@ -91,7 +91,7 @@ def serialize(row, db: Session, include_media: bool = True, media_map: dict[int,
         if hasattr(value, "isoformat"):
             data[key] = value.isoformat()
     if include_media:
-        for key in ("cover_media_id", "avatar_media_id", "cv_media_id", "pdf_media_id", "social_image_media_id"):
+        for key in ("cover_media_id", "avatar_media_id", "cv_media_id", "pdf_media_id", "social_image_media_id", "video_media_id"):
             media_id = data.get(key)
             if media_id:
                 media = media_map.get(media_id) if media_map is not None else db.get(MediaAsset, media_id)
@@ -145,7 +145,7 @@ def media_map_for(rows, db: Session) -> dict[int, MediaAsset]:
     """One batched media lookup shared by every row in a list (no N+1)."""
     media_ids: set[int] = set()
     for row in rows:
-        for key in ("cover_media_id", "avatar_media_id", "cv_media_id", "pdf_media_id", "social_image_media_id"):
+        for key in ("cover_media_id", "avatar_media_id", "cv_media_id", "pdf_media_id", "social_image_media_id", "video_media_id"):
             media_id = getattr(row, key, None)
             if media_id:
                 media_ids.add(int(media_id))
@@ -311,7 +311,7 @@ def restore_revision(db: Session, model, revision, entity_name: str):
                 status_code=409,
                 detail=f"Cannot restore: slug '{snapshot['slug']}' is now used by another {entity_name}")
     media_fk_keys = [key for key in ("cover_media_id", "avatar_media_id", "cv_media_id",
-                                     "pdf_media_id", "social_image_media_id")
+                                     "pdf_media_id", "social_image_media_id", "video_media_id")
                      if snapshot.get(key)]
     if media_fk_keys:
         wanted = {int(snapshot[key]) for key in media_fk_keys}
